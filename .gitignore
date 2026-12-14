@@ -1,0 +1,10 @@
+bin/
+obj/
+.vs/
+logs/
+*.user
+*.suo
+*.log
+*.csv
+*.CSV
+aorus-settings.json
