@@ -14,6 +14,7 @@ public sealed record CpuCapConfig
     public CpuFreqCapProfile AcProfile { get; init; } = new(2800, 3600);
     public CpuFreqCapProfile BatteryProfile { get; init; } = new(2200, 2800);
     public CpuFreqCapProfile GovernorClamp { get; init; } = new(2000, 2400);
+    public int GpuClampMaxMHz { get; init; } = GpuClockController.DefaultGovernorClampMaxMHz;
     public bool AutoReclaimExternalPlan { get; init; }
 }
 
@@ -56,6 +57,8 @@ public sealed class WindowsPowerController
 {
     public const string ManagedPlanName = "AorusControl";
     public const string DefaultBasePlanName = "Gaming (3.6GHz Cap)";
+    public const int MinGovernorClampEcoreMHz = 1200;
+    public const int MinGovernorClampPcoreMHz = 1600;
 
     public static readonly Guid SubProcessor = new("54533251-82be-4824-96c1-47b60b740d00");
     public static readonly Guid ProcFreqMaxGuid = new("75b0ae3f-bce0-45a7-8c89-c9611c25e100");
@@ -170,15 +173,27 @@ public sealed class WindowsPowerController
         return Math.Min(p, c);
     }
 
+    public static CpuFreqCapProfile SanitizeGovernorClampCaps(CpuFreqCapProfile clamp)
+    {
+        int eCore = clamp.ProcFreqMaxMHz <= 0
+            ? 2000
+            : Math.Max(MinGovernorClampEcoreMHz, clamp.ProcFreqMaxMHz);
+        int pCore = clamp.ProcFreqMax1MHz <= 0
+            ? 2400
+            : Math.Max(MinGovernorClampPcoreMHz, clamp.ProcFreqMax1MHz);
+        return new CpuFreqCapProfile(eCore, pCore);
+    }
+
     public static CpuFreqCapProfile ComputeEffectiveCaps(CpuCapConfig config, bool onAc, bool governorClampActive)
     {
         CpuFreqCapProfile baseProfile = onAc ? config.AcProfile : config.BatteryProfile;
         if (!governorClampActive)
             return new CpuFreqCapProfile(Math.Max(0, baseProfile.ProcFreqMaxMHz), Math.Max(0, baseProfile.ProcFreqMax1MHz));
 
+        CpuFreqCapProfile safeClamp = SanitizeGovernorClampCaps(config.GovernorClamp);
         return new CpuFreqCapProfile(
-            CombineCap(baseProfile.ProcFreqMaxMHz, config.GovernorClamp.ProcFreqMaxMHz),
-            CombineCap(baseProfile.ProcFreqMax1MHz, config.GovernorClamp.ProcFreqMax1MHz));
+            CombineCap(baseProfile.ProcFreqMaxMHz, safeClamp.ProcFreqMaxMHz),
+            CombineCap(baseProfile.ProcFreqMax1MHz, safeClamp.ProcFreqMax1MHz));
     }
 
     public bool? IsOnAcPower()
@@ -428,11 +443,15 @@ public sealed class WindowsPowerController
 
         int? act0 = ReadCapValue(planGuid, ProcFreqMaxGuid, onAc);
         int? act1 = ReadCapValue(planGuid, ProcFreqMax1Guid, onAc);
-        bool verified = act0 == (int)req0 && act1 == (int)req1;
+        bool activeOk = GetActivePlan(out Guid activeGuid, out string activeName) && activeGuid == planGuid;
+        bool capsOk = act0 == (int)req0 && act1 == (int)req1;
+        bool verified = activeOk && capsOk;
         string src = onAc ? "AC" : "DC";
-        string msg = verified
-            ? $"Verified {src} caps: PROCFREQMAX={act0} MHz, PROCFREQMAX1={act1} MHz"
-            : $"Read-back mismatch ({src}): requested {req0}/{req1}, got {act0?.ToString() ?? "--"}/{act1?.ToString() ?? "--"}";
+        string msg = !activeOk
+            ? $"Active plan mismatch ({src}): expected AorusControl ({planGuid}), active is '{activeName}' ({activeGuid})"
+            : (verified
+                ? $"Verified {src} caps on ACTIVE '{ManagedPlanName}': PROCFREQMAX={act0} MHz, PROCFREQMAX1={act1} MHz"
+                : $"Read-back mismatch ({src}): requested {req0}/{req1}, got {act0?.ToString() ?? "--"}/{act1?.ToString() ?? "--"}");
 
         return new CpuCapApplyResult(true, verified, onAc, (int)req0, (int)req1, act0, act1, planGuid, msg);
     }
@@ -615,9 +634,18 @@ public sealed class WindowsPowerController
                 error = "Process.Start returned null";
                 return false;
             }
-            stdout = proc.StandardOutput.ReadToEnd();
-            string err = proc.StandardError.ReadToEnd();
-            proc.WaitForExit(10000);
+            Task<string> outTask = proc.StandardOutput.ReadToEndAsync();
+            Task<string> errTask = proc.StandardError.ReadToEndAsync();
+            if (!proc.WaitForExit(10000))
+            {
+                try { proc.Kill(entireProcessTree: true); } catch { /* ignore */ }
+                try { Task.WhenAll(outTask, errTask).Wait(500); } catch { /* ignore */ }
+                error = "powercfg /qh timed out";
+                return false;
+            }
+            try { Task.WhenAll(outTask, errTask).Wait(2000); } catch { /* ignore */ }
+            stdout = outTask.IsCompletedSuccessfully ? outTask.Result : string.Empty;
+            string err = errTask.IsCompletedSuccessfully ? errTask.Result : string.Empty;
             if (proc.ExitCode != 0)
             {
                 error = string.IsNullOrWhiteSpace(err) ? $"ExitCode={proc.ExitCode}" : err.Trim();

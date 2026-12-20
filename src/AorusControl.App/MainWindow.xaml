@@ -318,45 +318,88 @@
             </Grid>
         </Border>
 
-        <!-- Temperature Governor Panel (Stage 2: Log-Only) -->
+        <!-- Temperature Governor Panel (Stage 5) -->
         <Border Grid.Row="5" Style="{StaticResource CardBorder}" Padding="12,9" Margin="0,0,0,10">
             <Grid>
                 <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <DockPanel Grid.Row="0" LastChildFill="False" Margin="0,0,0,6">
                     <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
                         <TextBlock Text="TEMPERATURE GOVERNOR" Style="{StaticResource CardTitle}" VerticalAlignment="Center" />
-                        <Border Background="#2B2112" BorderBrush="#F59E0B" BorderThickness="1" CornerRadius="4" Padding="6,1" Margin="10,0,0,0" VerticalAlignment="Center">
-                            <TextBlock Text="LOG-ONLY (NO WRITES)" Foreground="#FBBF24" FontSize="10" FontWeight="Bold" />
+                        <CheckBox x:Name="EnableGovActionsCheck" Content="Enable Governor Actions" Foreground="#E6ECF5" FontWeight="SemiBold" VerticalAlignment="Center" Margin="10,0,0,0" Checked="EnableGovActionsCheck_Changed" Unchecked="EnableGovActionsCheck_Changed" />
+                        <Border x:Name="GovModeBadge" Background="#2B2112" BorderBrush="#F59E0B" BorderThickness="1" CornerRadius="4" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="GovModeBadgeText" Text="LOG-ONLY (NO WRITES)" Foreground="#FBBF24" FontSize="10" FontWeight="Bold" />
                         </Border>
                         <Border x:Name="GovStateBadge" Background="#123624" BorderBrush="#22C55E" BorderThickness="1" CornerRadius="4" Padding="7,1" Margin="8,0,0,0" VerticalAlignment="Center">
                             <TextBlock x:Name="GovStateText" Text="Normal" Foreground="#4ADE80" FontSize="11" FontWeight="Bold" />
                         </Border>
-                        <TextBlock x:Name="GovActionText" Text="NO_ACTION" Style="{StaticResource SubMono}" Margin="10,0,12,0" VerticalAlignment="Center" />
+                        <TextBlock x:Name="GovActionText" Text="NO_ACTION" Style="{StaticResource SubMono}" Margin="10,0,12,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="360" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                        <CheckBox x:Name="ShowSimBarCheck" Content="Sim Input" Foreground="#FBBF24" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0" Checked="ShowSimBarCheck_Changed" Unchecked="ShowSimBarCheck_Changed" />
                         <Button x:Name="AckFaultBtn" Content="Ack Fault" Click="AckFaultBtn_Click" Visibility="Collapsed" Margin="0,0,8,0" Padding="8,3" FontSize="11" />
                         <Button x:Name="ToggleGovLogBtn" Content="Start Gov Log" Click="ToggleGovLogBtn_Click" Padding="8,3" FontSize="11" />
                     </StackPanel>
                 </DockPanel>
-                <DockPanel Grid.Row="1" LastChildFill="False">
+                <DockPanel Grid.Row="1" LastChildFill="False" Margin="0,0,0,6">
                     <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
-                        <TextBlock x:Name="GovTrendText" Text="CPU filt:-- slope:-- p15:-- | GPU filt:-- slope:-- p15:--" Style="{StaticResource SubMono}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                        <TextBlock x:Name="GovTrendText" Text="CPU filt:-- slope:-- p10:-- | GPU filt:-- slope:-- p10:--" Style="{StaticResource SubMono}" VerticalAlignment="Center" Margin="0,0,12,0" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
                         <TextBlock Text="CPU Warn/Clp/Stp:" Foreground="#8F9BB3" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0" />
-                        <TextBox x:Name="GovCpuWarnBox" Text="87" Width="34" Style="{StaticResource InputBox}" FontSize="11" Padding="4,2" />
-                        <TextBox x:Name="GovCpuClampBox" Text="95" Width="34" Style="{StaticResource InputBox}" FontSize="11" Padding="4,2" Margin="3,0,0,0" />
-                        <TextBox x:Name="GovCpuStepBox" Text="80" Width="34" Style="{StaticResource InputBox}" FontSize="11" Padding="4,2" Margin="3,0,10,0" />
+                        <TextBox x:Name="GovCpuWarnBox" Text="87" Width="34" Style="{StaticResource InputBox}" FontSize="11" Padding="4,2" LostFocus="ThresholdBox_LostFocus" KeyDown="ThresholdBox_KeyDown" />
+                        <TextBox x:Name="GovCpuClampBox" Text="95" Width="34" Style="{StaticResource InputBox}" FontSize="11" Padding="4,2" Margin="3,0,0,0" LostFocus="ThresholdBox_LostFocus" KeyDown="ThresholdBox_KeyDown" />
+                        <TextBox x:Name="GovCpuStepBox" Text="80" Width="34" Style="{StaticResource InputBox}" FontSize="11" Padding="4,2" Margin="3,0,10,0" LostFocus="ThresholdBox_LostFocus" KeyDown="ThresholdBox_KeyDown" />
                         <TextBlock Text="GPU Warn/Clp/Stp:" Foreground="#8F9BB3" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0" />
-                        <TextBox x:Name="GovGpuWarnBox" Text="80" Width="34" Style="{StaticResource InputBox}" FontSize="11" Padding="4,2" />
-                        <TextBox x:Name="GovGpuClampBox" Text="85" Width="34" Style="{StaticResource InputBox}" FontSize="11" Padding="4,2" Margin="3,0,0,0" />
-                        <TextBox x:Name="GovGpuStepBox" Text="75" Width="34" Style="{StaticResource InputBox}" FontSize="11" Padding="4,2" Margin="3,0,10,0" />
+                        <TextBox x:Name="GovGpuWarnBox" Text="80" Width="34" Style="{StaticResource InputBox}" FontSize="11" Padding="4,2" LostFocus="ThresholdBox_LostFocus" KeyDown="ThresholdBox_KeyDown" />
+                        <TextBox x:Name="GovGpuClampBox" Text="85" Width="34" Style="{StaticResource InputBox}" FontSize="11" Padding="4,2" Margin="3,0,0,0" LostFocus="ThresholdBox_LostFocus" KeyDown="ThresholdBox_KeyDown" />
+                        <TextBox x:Name="GovGpuStepBox" Text="75" Width="34" Style="{StaticResource InputBox}" FontSize="11" Padding="4,2" Margin="3,0,6,0" LostFocus="ThresholdBox_LostFocus" KeyDown="ThresholdBox_KeyDown" />
+                        <Button x:Name="ApplyThresholdsBtn" Content="Apply" Click="ApplyThresholdsBtn_Click" Padding="6,2" FontSize="11" Margin="0,0,8,0" />
                         <TextBlock x:Name="GovLogStatusText" Text="GovLog: Off" Style="{StaticResource SubMono}" FontSize="11" VerticalAlignment="Center" />
                     </StackPanel>
                 </DockPanel>
+                <DockPanel Grid.Row="2" LastChildFill="False">
+                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
+                        <TextBlock Text="Clamp CPU (E/P MHz):" Foreground="#8F9BB3" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0" />
+                        <TextBox x:Name="GovCpuClampEBox" Text="2000" Width="46" Style="{StaticResource InputBox}" FontSize="11" Padding="4,2" />
+                        <TextBox x:Name="GovCpuClampPBox" Text="2400" Width="46" Style="{StaticResource InputBox}" FontSize="11" Padding="4,2" Margin="3,0,10,0" />
+                        <TextBlock Text="Clamp GPU Max MHz:" Foreground="#8F9BB3" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0" />
+                        <TextBox x:Name="GovGpuClampMHzBox" Text="1500" Width="48" Style="{StaticResource InputBox}" FontSize="11" Padding="4,2" />
+                        <TextBlock Text="(floors 1200/1600, GPU 900)" Foreground="#64748B" FontSize="10" VerticalAlignment="Center" Margin="6,0,0,0" />
+                    </StackPanel>
+                    <TextBlock x:Name="GovOverridesText"
+                               Text="Overrides: None (Log-Only)"
+                               Foreground="#94A3B8"
+                               FontSize="11"
+                               FontFamily="Consolas"
+                               DockPanel.Dock="Right"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               Margin="12,0,0,0" />
+                </DockPanel>
+                <Border x:Name="SimInputBar" Grid.Row="3" Background="#251C0E" BorderBrush="#D97706" BorderThickness="1" CornerRadius="4" Padding="8,5" Margin="0,7,0,0" Visibility="Collapsed">
+                    <DockPanel LastChildFill="False">
+                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
+                            <TextBlock Text="SIMULATED INPUT (Alarms Stay Real):" Foreground="#FBBF24" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <Button Content="Normal 65/58" Click="SimPresetNormalBtn_Click" Padding="6,2" FontSize="10" Margin="0,0,4,0" />
+                            <Button Content="Warn 89/74" Click="SimPresetWarnBtn_Click" Padding="6,2" FontSize="10" Margin="0,0,4,0" />
+                            <Button Content="Clamp 96/86" Click="SimPresetClampBtn_Click" Padding="6,2" FontSize="10" Margin="0,0,4,0" />
+                            <Button Content="Cool 68/60" Click="SimPresetCoolBtn_Click" Padding="6,2" FontSize="10" Margin="0,0,4,0" />
+                            <Button Content="Fault (Missing)" Click="SimPresetFaultMissingBtn_Click" Padding="6,2" FontSize="10" Margin="0,0,4,0" />
+                            <Button Content="Fault (Freeze)" Click="SimPresetFaultFreezeBtn_Click" Padding="6,2" FontSize="10" Margin="0,0,8,0" />
+                            <TextBlock Text="CPU/GPU:" Foreground="#FDE68A" FontSize="10" VerticalAlignment="Center" Margin="0,0,3,0" />
+                            <TextBox x:Name="SimCpuBox" Text="70" Width="34" Style="{StaticResource InputBox}" FontSize="10" Padding="3,1" />
+                            <TextBox x:Name="SimGpuBox" Text="60" Width="34" Style="{StaticResource InputBox}" FontSize="10" Padding="3,1" Margin="3,0,4,0" />
+                            <Button Content="Inject" Click="SimInjectCustomBtn_Click" Padding="6,2" FontSize="10" Margin="0,0,4,0" />
+                            <Button Content="Clear Sim" Click="SimClearBtn_Click" Padding="6,2" FontSize="10" />
+                        </StackPanel>
+                        <TextBlock x:Name="SimStatusText" Text="Sim: Off" Foreground="#FDE68A" FontFamily="Consolas" FontSize="10" DockPanel.Dock="Right" VerticalAlignment="Center" />
+                    </DockPanel>
+                </Border>
             </Grid>
         </Border>
 
@@ -448,9 +491,9 @@
                 <DockPanel Grid.Row="0" Margin="0,0,0,7">
                     <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
                         <TextBlock Text="CPU Cutoff °C:" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,6,0" />
-                        <TextBox x:Name="CpuCutoffBox" Text="92" Width="44" Style="{StaticResource InputBox}" Margin="0,0,12,0" />
+                        <TextBox x:Name="CpuCutoffBox" Text="92" Width="44" Style="{StaticResource InputBox}" Margin="0,0,12,0" LostFocus="ThresholdBox_LostFocus" KeyDown="ThresholdBox_KeyDown" />
                         <TextBlock Text="GPU Cutoff °C:" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,6,0" />
-                        <TextBox x:Name="GpuCutoffBox" Text="85" Width="44" Style="{StaticResource InputBox}" Margin="0,0,10,0" />
+                        <TextBox x:Name="GpuCutoffBox" Text="85" Width="44" Style="{StaticResource InputBox}" Margin="0,0,10,0" LostFocus="ThresholdBox_LostFocus" KeyDown="ThresholdBox_KeyDown" />
                         <Button x:Name="Stage4AlarmBtn" Content="Set 88/82°C Alarm" Click="Stage4AlarmBtn_Click" Margin="0,0,12,0" />
                         <Button x:Name="ToggleLogBtn" Content="Start CSV Log" Click="ToggleLogBtn_Click" Margin="0,0,8,0" />
                         <Button x:Name="OpenLogsBtn" Content="Open Logs Folder" Click="OpenLogsBtn_Click" Margin="0,0,8,0" />

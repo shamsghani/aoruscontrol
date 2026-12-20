@@ -80,7 +80,8 @@ public sealed record PowerPlanTelemetry
     public double? BatteryRateWatts { get; init; }
     public int? BatteryRemainingMWh { get; init; }
     public int? BatteryFullChargeMWh { get; init; }
-    public bool IsDrainingOnAc => OnAcPower == true && BatteryRateWatts.HasValue && BatteryRateWatts.Value < -1.0;
+    public bool IsDrainingOnAc { get; init; }
+    public bool IsBatterySignFlipSuspected { get; init; }
     public Guid? ActivePlanGuid { get; init; }
     public string? ActivePlanName { get; init; }
     public int? PcoreMaxFreqMHz { get; init; }

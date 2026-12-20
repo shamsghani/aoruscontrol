@@ -1,6 +1,8 @@
 using System.Globalization;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
+using System.Text;
 using AorusControl.Core.Hardware;
 using AorusControl.Core.Models;
 using AorusControl.Core.Services;
@@ -20,6 +22,19 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (TryHandleTestHarnessArgs(args, out bool testHarnessEnabled, out string? testControlPath, out int rejectionExitCode))
+        {
+            if (rejectionExitCode != 0)
+                return rejectionExitCode;
+
+            var testApp = new App();
+            testApp.InitializeComponent();
+            var testMainWindow = new MainWindow(testHarnessEnabled: testHarnessEnabled, testControlPath: testControlPath);
+            testApp.MainWindow = testMainWindow;
+            testMainWindow.Show();
+            return testApp.Run();
+        }
+
         if (args.Length > 0)
         {
             if (!Console.IsOutputRedirected)
@@ -37,6 +52,70 @@ public static class Program
         app.MainWindow = mainWindow;
         mainWindow.Show();
         return app.Run();
+    }
+
+    private static bool TryHandleTestHarnessArgs(
+        string[] args,
+        out bool testHarnessEnabled,
+        out string? testControlPath,
+        out int exitCode)
+    {
+        testHarnessEnabled = false;
+        testControlPath = null;
+        exitCode = 0;
+
+        bool hasEnableFlag = false;
+        bool hasControlFlag = false;
+        string? rawControlPath = null;
+
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (args[i].Equals("--enable-test-harness", StringComparison.OrdinalIgnoreCase))
+            {
+                hasEnableFlag = true;
+            }
+            else if (args[i].Equals("--test-control", StringComparison.OrdinalIgnoreCase))
+            {
+                hasControlFlag = true;
+                if (i + 1 < args.Length)
+                    rawControlPath = args[++i];
+            }
+        }
+
+        if (!hasEnableFlag && !hasControlFlag)
+            return false;
+
+        if (!hasEnableFlag || !hasControlFlag || string.IsNullOrWhiteSpace(rawControlPath) || args.Length != 3)
+        {
+            LogTestHarnessRejection("Test harness rejected: requires BOTH '--enable-test-harness' and '--test-control <admin-only-path>' with no extra arguments.");
+            exitCode = 2;
+            return true;
+        }
+
+        if (!TestHarnessSecurity.TryValidateAdminOnlyCommandPath(rawControlPath, IsAdministrator(), out string err))
+        {
+            LogTestHarnessRejection(err);
+            exitCode = 2;
+            return true;
+        }
+
+        testHarnessEnabled = true;
+        testControlPath = Path.GetFullPath(rawControlPath);
+        return true;
+    }
+
+    private static void LogTestHarnessRejection(string reason)
+    {
+        try
+        {
+            string logsDir = Path.Combine(AppContext.BaseDirectory, "logs");
+            Directory.CreateDirectory(logsDir);
+            string logPath = Path.Combine(logsDir, "test-harness-rejected.log");
+            File.AppendAllText(logPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {reason}{Environment.NewLine}", new UTF8Encoding(false));
+        }
+        catch { /* best-effort */ }
+
+        try { Console.Error.WriteLine(reason); } catch { /* ignore */ }
     }
 
     public static bool IsAdministrator()

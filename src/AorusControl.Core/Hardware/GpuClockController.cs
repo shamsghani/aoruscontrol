@@ -42,7 +42,8 @@ public sealed record GpuLockMarker(
     DateTime CreatedUtc,
     int MinMHz,
     int MaxMHz,
-    int? OriginalPowerLimitWatts = null);
+    int? OriginalPowerLimitWatts = null,
+    DateTime? ProcessStartTimeUtc = null);
 
 /// <summary>
 /// Manages NVIDIA GPU clock lock/reset via nvidia-smi and tracks crash-safe marker files.
@@ -52,6 +53,9 @@ public static class GpuClockController
     public const int MinSupportedClockMHz = 210;
     public const int MaxSupportedClockMHz = 3105;
     public const int DefaultTestLockMaxMHz = 600;
+    public const int DefaultGovernorClampMaxMHz = 1500;
+    public const int MinGovernorClampMaxMHz = 900;
+    public const int MaxGovernorClampMaxMHz = 2400;
 
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
     private static readonly Regex MemTierRegex = new(@"^\s*Memory\s*:\s*(\d+)\s*MHz", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -63,6 +67,9 @@ public static class GpuClockController
         string root = string.IsNullOrWhiteSpace(baseDir) ? AppContext.BaseDirectory : baseDir;
         return Path.Combine(root, "logs", "gpu-clock-lock.marker");
     }
+
+    public static int SanitizeGovernorClampMaxMHz(int maxMHz) =>
+        Math.Clamp(maxMHz, MinGovernorClampMaxMHz, MaxGovernorClampMaxMHz);
 
     public static void ValidateLockRange(int minMHz, int maxMHz)
     {
@@ -145,23 +152,60 @@ public static class GpuClockController
             Directory.CreateDirectory(dir);
 
         string json = JsonSerializer.Serialize(marker, JsonOpts);
-        string tmp = path + ".tmp";
-        File.WriteAllText(tmp, json, new UTF8Encoding(false));
-        File.Move(tmp, path, overwrite: true);
+        string tmp = $"{path}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+
+        try
+        {
+            for (int attempt = 0; attempt < 6; attempt++)
+            {
+                try
+                {
+                    File.WriteAllText(tmp, json, new UTF8Encoding(false));
+                    File.Move(tmp, path, overwrite: true);
+                    return;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && attempt < 5)
+                {
+                    Thread.Sleep(25);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    break;
+                }
+            }
+
+            using var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+            using var sw = new StreamWriter(fs, new UTF8Encoding(false));
+            sw.Write(json);
+            sw.Flush();
+        }
+        finally
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { /* best-effort */ }
+        }
     }
 
     public static GpuLockMarker? LoadMarker(string path)
     {
         if (!File.Exists(path)) return null;
-        try
+        for (int attempt = 0; attempt < 4; attempt++)
         {
-            string json = File.ReadAllText(path, Encoding.UTF8);
-            return JsonSerializer.Deserialize<GpuLockMarker>(json, JsonOpts);
+            try
+            {
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var sr = new StreamReader(fs, Encoding.UTF8);
+                return JsonSerializer.Deserialize<GpuLockMarker>(sr.ReadToEnd(), JsonOpts);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && attempt < 3)
+            {
+                Thread.Sleep(20);
+            }
+            catch
+            {
+                return null;
+            }
         }
-        catch
-        {
-            return null;
-        }
+        return null;
     }
 
     public static void DeleteMarker(string path)
@@ -208,7 +252,7 @@ public static class GpuClockController
         return procs;
     }
 
-    public static GpuClockStatus ReadClockStatus()
+    public static GpuClockStatus ReadClockStatus(bool includePerfQuery = true)
     {
         if (!RunNvidiaSmi(
                 "--query-gpu=clocks.sm,clocks.gr,clocks.mem,clocks.max.sm,pstate,temperature.gpu,power.draw,power.limit,enforced.power.limit --format=csv,noheader,nounits",
@@ -221,7 +265,7 @@ public static class GpuClockController
         }
 
         bool appActive = false;
-        if (RunNvidiaSmi("-q -d PERFORMANCE", out string perfOut, out _, out int perfCode) && perfCode == 0)
+        if (includePerfQuery && RunNvidiaSmi("-q -d PERFORMANCE", out string perfOut, out _, out int perfCode) && perfCode == 0)
             appActive = ParseAppClocksActive(perfOut);
 
         return ParseQueryCsv(csvOut, appActive);
@@ -229,19 +273,58 @@ public static class GpuClockController
 
     public static GpuClockActionResult LockGpuClocks(int minMHz, int maxMHz, string? markerPath = null)
     {
-        ValidateLockRange(minMHz, maxMHz);
         string resolvedMarker = string.IsNullOrWhiteSpace(markerPath) ? GetDefaultMarkerPath() : markerPath;
-        SaveMarker(resolvedMarker, new GpuLockMarker(Environment.ProcessId, DateTime.UtcNow, minMHz, maxMHz));
+        return LockGpuClocksCore(
+            minMHz,
+            maxMHz,
+            resolvedMarker,
+            args =>
+            {
+                bool ok = RunNvidiaSmi(args, out string stdout, out string stderr, out int code);
+                return (ok, stdout, stderr, code);
+            },
+            () => ReadClockStatus(includePerfQuery: false),
+            verifyDelayMs: 150);
+    }
 
-        if (!RunNvidiaSmi($"--lock-gpu-clocks={minMHz},{maxMHz}", out string stdout, out string stderr, out int code) || code != 0)
+    public static GpuClockActionResult LockGpuClocksCore(
+        int minMHz,
+        int maxMHz,
+        string markerPath,
+        Func<string, (bool Ok, string Stdout, string Stderr, int ExitCode)> runNvidiaSmi,
+        Func<GpuClockStatus> readClockStatus,
+        int verifyDelayMs = 150)
+    {
+        ValidateLockRange(minMHz, maxMHz);
+        ArgumentNullException.ThrowIfNull(runNvidiaSmi);
+        ArgumentNullException.ThrowIfNull(readClockStatus);
+
+        // Preserve any prior lock marker so a failed re-lock never blinds crash/watchdog recovery.
+        GpuLockMarker? priorMarker = LoadMarker(markerPath);
+        SaveMarker(markerPath, new GpuLockMarker(Environment.ProcessId, DateTime.UtcNow, minMHz, maxMHz, ProcessStartTimeUtc: TryGetCurrentProcessStartTimeUtc()));
+
+        var (ok, stdout, stderr, code) = runNvidiaSmi($"--lock-gpu-clocks={minMHz},{maxMHz}");
+        if (!ok || code != 0)
         {
-            DeleteMarker(resolvedMarker);
+            if (priorMarker != null)
+                SaveMarker(markerPath, priorMarker);
+            else
+                DeleteMarker(markerPath);
+
             string err = CombineOutput(stdout, stderr);
             return new GpuClockActionResult(false, false, "lock", minMHz, maxMHz, null, $"--lock-gpu-clocks={minMHz},{maxMHz} failed (exit {code}): {err}");
         }
 
-        GpuClockStatus rb = ReadClockStatus();
-        bool verified = rb.Success && rb.CurrentSmMHz.HasValue && rb.CurrentSmMHz.Value <= maxMHz + 30;
+        GpuClockStatus rb = readClockStatus();
+        bool verified = rb.Success && rb.CurrentSmMHz.HasValue && rb.CurrentSmMHz.Value <= maxMHz + 45;
+        for (int attempt = 1; !verified && attempt < 4; attempt++)
+        {
+            if (verifyDelayMs > 0)
+                Thread.Sleep(verifyDelayMs);
+            rb = readClockStatus();
+            verified = rb.Success && rb.CurrentSmMHz.HasValue && rb.CurrentSmMHz.Value <= maxMHz + 45;
+        }
+
         return new GpuClockActionResult(
             true,
             verified,
@@ -249,7 +332,7 @@ public static class GpuClockController
             minMHz,
             maxMHz,
             rb,
-            $"Locked GPU clocks {minMHz}..{maxMHz} MHz | SM={rb.CurrentSmMHz?.ToString() ?? "--"} MHz P={rb.PState ?? "--"} AppClocksActive={rb.AppClocksSettingActive} | {stdout.Trim()}");
+            $"Locked GPU clocks {minMHz}..{maxMHz} MHz | SM={rb.CurrentSmMHz?.ToString() ?? "--"} MHz P={rb.PState ?? "--"} | {CollapseLines(stdout)}");
     }
 
     public static GpuClockActionResult ResetGpuClocks(string? markerPath = null)
@@ -262,8 +345,8 @@ public static class GpuClockController
         }
 
         DeleteMarker(resolvedMarker);
-        GpuClockStatus rb = ReadClockStatus();
-        bool verified = rb.Success && !rb.AppClocksSettingActive;
+        GpuClockStatus rb = ReadClockStatus(includePerfQuery: false);
+        bool verified = rb.Success;
         return new GpuClockActionResult(
             true,
             verified,
@@ -271,17 +354,21 @@ public static class GpuClockController
             null,
             null,
             rb,
-            $"Reset GPU clocks | SM={rb.CurrentSmMHz?.ToString() ?? "--"} MHz P={rb.PState ?? "--"} AppClocksActive={rb.AppClocksSettingActive} | {stdout.Trim()}");
+            $"Reset GPU clocks | SM={rb.CurrentSmMHz?.ToString() ?? "--"} MHz P={rb.PState ?? "--"} | {CollapseLines(stdout)}");
     }
 
     public static bool TryRecoverStaleLockOnStartup(string? markerPath, out string message)
     {
         string resolvedMarker = string.IsNullOrWhiteSpace(markerPath) ? GetDefaultMarkerPath() : markerPath;
         GpuLockMarker? marker = LoadMarker(resolvedMarker);
-        bool staleMarker = marker != null && marker.Pid != Environment.ProcessId && !IsProcessAlive(marker.Pid);
+        bool staleMarker = marker != null && marker.Pid != Environment.ProcessId && !Services.WatchdogProtocol.IsProcessAliveMatchingStartTime(marker.Pid, marker.ProcessStartTimeUtc);
 
-        GpuClockStatus status = ReadClockStatus();
-        bool activeAppLock = status.Success && status.AppClocksSettingActive;
+        bool activeAppLock = false;
+        if (!staleMarker)
+        {
+            GpuClockStatus status = ReadClockStatus(includePerfQuery: true);
+            activeAppLock = status.Success && status.AppClocksSettingActive;
+        }
 
         if (!staleMarker && !activeAppLock)
         {
@@ -364,17 +451,23 @@ public static class GpuClockController
         return (false, code, output, recordedOriginal, before, ReadClockStatus(), null);
     }
 
-    private static bool IsProcessAlive(int pid)
+    private static DateTime? TryGetCurrentProcessStartTimeUtc()
     {
         try
         {
-            using Process p = Process.GetProcessById(pid);
-            return !p.HasExited;
+            using Process cur = Process.GetCurrentProcess();
+            return cur.StartTime.ToUniversalTime();
         }
         catch
         {
-            return false;
+            return null;
         }
+    }
+
+    private static string CollapseLines(string s)
+    {
+        if (string.IsNullOrWhiteSpace(s)) return string.Empty;
+        return string.Join(' ', s.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
     }
 
     private static bool RunNvidiaSmi(string arguments, out string stdout, out string stderr, out int exitCode)
@@ -397,15 +490,19 @@ public static class GpuClockController
                 return false;
             }
 
-            stdout = proc.StandardOutput.ReadToEnd();
-            stderr = proc.StandardError.ReadToEnd();
+            Task<string> outTask = proc.StandardOutput.ReadToEndAsync();
+            Task<string> errTask = proc.StandardError.ReadToEndAsync();
             if (!proc.WaitForExit(10000))
             {
-                try { proc.Kill(); } catch { /* ignore */ }
+                try { proc.Kill(entireProcessTree: true); } catch { /* ignore */ }
+                try { Task.WhenAll(outTask, errTask).Wait(500); } catch { /* ignore */ }
                 stderr = "nvidia-smi timed out";
                 return false;
             }
 
+            try { Task.WhenAll(outTask, errTask).Wait(2000); } catch { /* ignore */ }
+            stdout = outTask.IsCompletedSuccessfully ? outTask.Result : string.Empty;
+            stderr = errTask.IsCompletedSuccessfully ? errTask.Result : string.Empty;
             exitCode = proc.ExitCode;
             return true;
         }

@@ -10,12 +10,14 @@ public sealed class ThermalGuard
 {
     private int _consecutiveCpuCutoff;
     private int _consecutiveGpuCutoff;
+    private int _consecutiveHotspotCutoff;
     private bool _cutoffLatched;
 
     public int CpuWarnC { get; set; } = 88;
     public int CpuCutoffC { get; set; } = 92;
     public int GpuWarnC { get; set; } = 82;
     public int GpuCutoffC { get; set; } = 85;
+    public int? GpuHotspotCutoffC { get; set; }
     public int ConsecutiveSamplesRequired { get; set; } = 2;
 
     public int? PeakCpuC { get; private set; }
@@ -24,12 +26,22 @@ public sealed class ThermalGuard
     public int? PeakFan1Rpm { get; private set; }
     public int? PeakFan2Rpm { get; private set; }
 
-    public (GuardState State, string Message) Evaluate(EcTelemetry ec, GpuTelemetry gpu)
+    public (GuardState State, string Message) Evaluate(EcTelemetry ec, GpuTelemetry gpu, HwinfoTelemetry? hwinfo = null)
     {
-        int? cpu = TelemetrySanity.SanitizeTempC(ec.CpuTempC);
+        int? ecCpu = TelemetrySanity.SanitizeTempC(ec.CpuTempC);
+        int? hwPkg = hwinfo is { IsAvailable: true, CpuPackageTempC: double pkgC }
+            ? TelemetrySanity.SanitizeTempC((int)Math.Round(pkgC))
+            : null;
+        int? hwCoreMax = hwinfo is { IsAvailable: true, CoreMaxTempC: double coreMaxC }
+            ? TelemetrySanity.SanitizeTempC((int)Math.Round(coreMaxC))
+            : null;
+        int? cpu = MaxNullable(ecCpu, MaxNullable(hwPkg, hwCoreMax));
         int? ecGpu = TelemetrySanity.SanitizeEcGpuTempC(ec.GpuTempC, out _);
         int? nvmlGpu = TelemetrySanity.SanitizeTempC(gpu.TempC);
         int? gpuTemp = MaxNullable(ecGpu, nvmlGpu);
+        double? hotspotC = hwinfo is { IsAvailable: true, GpuHotspotTempC: double hot } && !double.IsNaN(hot) && !double.IsInfinity(hot) && hot > 0 && hot <= 130
+            ? hot
+            : null;
         double? gpuPowerW = TelemetrySanity.SanitizeGpuPowerWatts(gpu.PowerWatts, out _);
 
         if (cpu.HasValue)
@@ -45,6 +57,7 @@ public sealed class ThermalGuard
 
         bool cpuSevere = cpu.HasValue && cpu.Value >= CpuCutoffC + 3;
         bool gpuSevere = gpuTemp.HasValue && gpuTemp.Value >= GpuCutoffC + 3;
+        bool hotspotSevere = GpuHotspotCutoffC.HasValue && hotspotC.HasValue && hotspotC.Value >= GpuHotspotCutoffC.Value + 3.0;
 
         if (cpu.HasValue && cpu.Value >= CpuCutoffC)
             _consecutiveCpuCutoff++;
@@ -56,16 +69,23 @@ public sealed class ThermalGuard
         else
             _consecutiveGpuCutoff = 0;
 
+        if (GpuHotspotCutoffC.HasValue && hotspotC.HasValue && hotspotC.Value >= GpuHotspotCutoffC.Value)
+            _consecutiveHotspotCutoff++;
+        else
+            _consecutiveHotspotCutoff = 0;
+
         int required = Math.Max(1, ConsecutiveSamplesRequired);
         bool cpuCut = cpuSevere || _consecutiveCpuCutoff >= required;
         bool gpuCut = gpuSevere || _consecutiveGpuCutoff >= required;
+        bool hotspotCut = hotspotSevere || _consecutiveHotspotCutoff >= required;
 
-        if (cpuCut || gpuCut || _cutoffLatched)
+        if (cpuCut || gpuCut || hotspotCut || _cutoffLatched)
         {
             _cutoffLatched = true;
             var reasons = new List<string>();
             if (cpuCut && cpu.HasValue) reasons.Add($"CPU {cpu.Value}°C >= {CpuCutoffC}°C");
             if (gpuCut && gpuTemp.HasValue) reasons.Add($"GPU {gpuTemp.Value}°C >= {GpuCutoffC}°C");
+            if (hotspotCut && GpuHotspotCutoffC.HasValue && hotspotC.HasValue) reasons.Add($"GPU Hotspot {hotspotC.Value:F1}°C >= {GpuHotspotCutoffC.Value}°C");
             string detail = reasons.Count > 0
                 ? string.Join(" & ", reasons)
                 : "Cutoff latched (acknowledge to clear)";
@@ -86,6 +106,7 @@ public sealed class ThermalGuard
         _cutoffLatched = false;
         _consecutiveCpuCutoff = 0;
         _consecutiveGpuCutoff = 0;
+        _consecutiveHotspotCutoff = 0;
     }
 
     public void ResetPeaks()

@@ -43,7 +43,7 @@ public sealed class GovernorDecisionLogger : IDisposable
             _writer.WriteLine($"Mode: {(config.LogOnly ? "LOG-ONLY (NO WRITES)" : "ACTIVE")}");
             _writer.WriteLine($"CPU Thresholds: Warn>{config.CpuWarnC}C, Clamp>{config.CpuClampC}C, StepDown<{config.CpuStepDownC}C (i7-14650HX TjMax=100C)");
             _writer.WriteLine($"GPU Thresholds: Warn>{config.GpuWarnC}C, Clamp>{config.GpuClampC}C, StepDown<{config.GpuStepDownC}C (RTX 4070 ThermalLimit=87C)");
-            _writer.WriteLine($"Timings: Window={config.TrendWindowSec}s, Horizon={config.ProjectionHorizonSec}s, Arm={config.CpuPredictiveArmTempC}/{config.GpuPredictiveArmTempC}C, WarnToClamp={config.WarnToClampRiseSec}s, StepDownHold={config.StepDownHoldSec}s, MissingFault={config.MissingReadFaultSec}s, StuckActive={config.StuckActiveFaultSec}s, StuckPlateau={config.StuckSingleSensorPlateauFaultSec}s");
+            _writer.WriteLine($"Timings: Window={config.TrendWindowSec}s, Horizon={config.ProjectionHorizonSec}s, Arm={config.CpuPredictiveArmTempC}/{config.GpuPredictiveArmTempC}C, WarnToClamp={config.WarnToClampRiseSec}s, StepDownHold={config.StepDownHoldSec}s, MissingFault={config.MissingReadFaultSec}s, StuckFault={config.StuckActiveFaultSec}s (nominal plus up to one poll interval; indepTemp>={config.StuckIndependentTempDeltaC:F1}C or indepPwr>={config.StuckIndependentPowerDeltaW:F0}W)");
             _writer.WriteLine(new string('-', 100));
             _writer.Flush();
 
@@ -62,7 +62,7 @@ public sealed class GovernorDecisionLogger : IDisposable
             bool isNonNormal = eval.State != GovernorState.Normal;
             bool heartbeatDue = isNonNormal && (eval.TimestampUtc - _lastHeartbeatUtc).TotalSeconds >= 30;
 
-            if (!eval.StateChanged && eval.IntendedAction == GovernorAction.None && !heartbeatDue)
+            if (!eval.StateChanged && (eval.IntendedAction == GovernorAction.None || eval.State == GovernorState.SensorFault) && !heartbeatDue)
                 return;
 
             if (heartbeatDue)
@@ -77,6 +77,22 @@ public sealed class GovernorDecisionLogger : IDisposable
 
             string tag = eval.StateChanged ? "TRANSITION" : "HEARTBEAT";
             _writer.WriteLine($"[{ts}] [{tag}] Pwr={eval.PowerSourceLabel} | {eval.PreviousState} -> {eval.State} | {eval.ActionSummary} | {eval.Reason} | {cpuStr} | {gpuStr} | {fanStr}");
+            _writer.Flush();
+            EntryCount++;
+        }
+    }
+
+    public void WriteModeChange(bool armed) =>
+        WriteExecutionNote($"Mode switched -> {(armed ? "ACTIVE (ACTIONS ARMED)" : "LOG-ONLY (NO WRITES)")}");
+
+    public void WriteExecutionNote(string message)
+    {
+        if (string.IsNullOrWhiteSpace(message)) return;
+        lock (_sync)
+        {
+            if (_writer == null) return;
+            string ts = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture);
+            _writer.WriteLine($"[{ts}] [EXEC] {message}");
             _writer.Flush();
             EntryCount++;
         }

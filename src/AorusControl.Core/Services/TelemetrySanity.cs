@@ -11,6 +11,18 @@ public static class TelemetrySanity
     public const double MaxPlausiblePowerLimitWatts = 250.0;
     public const int MinPlausibleTempC = 1;
     public const int MaxPlausibleTempC = 125;
+    public const int StallTachUnderflowRpmThreshold = 6800;
+
+    public static int? SanitizeFanRpm(int? rawRpm, int? dutyRaw)
+    {
+        if (!rawRpm.HasValue || rawRpm.Value < 0)
+            return null;
+
+        if (dutyRaw == 0 && rawRpm.Value >= StallTachUnderflowRpmThreshold)
+            return null;
+
+        return rawRpm.Value;
+    }
 
     public static double? SanitizeGpuPowerWatts(double? rawPowerW, out double? rejectedPowerW)
     {

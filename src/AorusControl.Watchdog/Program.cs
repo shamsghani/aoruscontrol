@@ -79,6 +79,8 @@ internal static class Program
             log.Flush();
         }
 
+        Process? parentProc = TryOpenParentProcess(parentPid.Value, Log);
+        PowerEventListener? powerEventListener = null;
         try
         {
             Log($"Watchdog started (PID={Environment.ProcessId}) watching ParentPID={parentPid.Value}, Timeout={timeoutMs}ms");
@@ -88,7 +90,32 @@ internal static class Program
             bool loggedWin32Warning = false;
             DateTime lastAliveLogUtc = DateTime.UtcNow;
             DateTime prevLoopUtc = DateTime.UtcNow;
-            DateTime resumeGraceUntilUtc = DateTime.MinValue;
+            long resumeGraceUntilUtcTicks = DateTime.MinValue.Ticks;
+            WatchdogState? lastValidState = null;
+            int suspendGraceMs = Math.Max(timeoutMs + 5000, 12000);
+
+            try
+            {
+                powerEventListener = new PowerEventListener();
+                powerEventListener.SystemSuspended += src =>
+                {
+                    long until = DateTime.UtcNow.AddMilliseconds(suspendGraceMs).Ticks;
+                    Interlocked.Exchange(ref resumeGraceUntilUtcTicks, until);
+                    Log($"[SUSPEND_NOTIFY] {src}; extending heartbeat grace by {suspendGraceMs}ms.");
+                };
+                powerEventListener.SystemResumed += src =>
+                {
+                    long until = DateTime.UtcNow.AddMilliseconds(suspendGraceMs).Ticks;
+                    Interlocked.Exchange(ref resumeGraceUntilUtcTicks, until);
+                    Log($"[RESUME_NOTIFY] {src}; extending heartbeat grace by {suspendGraceMs}ms.");
+                };
+                if (!powerEventListener.IsRegistered)
+                    Log($"[POWER_EVENTS] PowerEventListener partial/unregistered: {powerEventListener.RegistrationError}");
+            }
+            catch (Exception ex)
+            {
+                Log($"[POWER_EVENTS] Failed to register PowerEventListener (continuing with wall-clock fallback): {ex.Message}");
+            }
 
             while (true)
             {
@@ -100,24 +127,30 @@ internal static class Program
                     // System sleep/Modern Standby stalled all threads together; grant parent a wake grace window
                     // while still catching actual process exit immediately.
                     int graceMs = Math.Max(timeoutMs + 3000, 8000);
-                    resumeGraceUntilUtc = loopNowUtc.AddMilliseconds(graceMs);
+                    long candidateTicks = loopNowUtc.AddMilliseconds(graceMs).Ticks;
+                    long existingTicks = Interlocked.Read(ref resumeGraceUntilUtcTicks);
+                    if (candidateTicks > existingTicks)
+                        Interlocked.Exchange(ref resumeGraceUntilUtcTicks, candidateTicks);
                     Log($"[RESUME] Detected OS thread stall of {loopGapMs:F0}ms; granting {graceMs}ms heartbeat grace.");
                 }
 
                 WatchdogState? state = WatchdogProtocol.LoadState(statePath);
+                if (state != null)
+                    lastValidState = state;
+
                 if (state is { CleanExit: true })
                 {
                     Log("Parent marked CleanExit=true. Watchdog exiting cleanly without override restore.");
                     return 0;
                 }
 
-                if (HasProcessExited(parentPid.Value, ref loggedWin32Warning, Log))
+                if (HasParentExited(parentProc, parentPid.Value, ref loggedWin32Warning, Log))
                 {
                     triggerReason = $"PARENT_EXITED_UNCLEAN (PID={parentPid.Value})";
                     break;
                 }
 
-                if (loopNowUtc >= resumeGraceUntilUtc &&
+                if (loopNowUtc.Ticks >= Interlocked.Read(ref resumeGraceUntilUtcTicks) &&
                     WatchdogProtocol.IsHeartbeatStale(heartbeatPath, loopNowUtc, timeoutMs))
                 {
                     triggerReason = $"PARENT_HEARTBEAT_TIMEOUT (>{timeoutMs}ms)";
@@ -134,25 +167,53 @@ internal static class Program
             }
 
             Log($"TRIGGERED: {triggerReason}");
-            WatchdogState? lastState = WatchdogProtocol.LoadState(statePath);
+            WatchdogState? lastState = WatchdogProtocol.LoadState(statePath) ?? lastValidState;
+            if (lastState is { CleanExit: true })
+            {
+                Log("Parent marked CleanExit=true on final check. Watchdog exiting cleanly without override restore.");
+                return 0;
+            }
+
+            bool isHeartbeatTimeout = triggerReason != null && triggerReason.StartsWith("PARENT_HEARTBEAT_TIMEOUT", StringComparison.Ordinal);
+            WatchdogState signaled = (lastState ?? new WatchdogState { ParentPid = parentPid.Value, CreatedUtc = DateTime.UtcNow }) with
+            {
+                WatchdogTriggered = true,
+                RecoveryCompleted = false
+            };
+            WatchdogProtocol.SaveState(statePath, signaled);
+            if (lastState != null)
+                lastState = signaled;
 
             using var reader = new GigabyteWmiReader();
             using var writer = new GigabyteWmiWriter();
 
             EcTelemetry before = reader.ReadSnapshot();
-            Log($"Before restore: IsAvail={before.IsAvailable} FixedFan={before.FixedFanStatus} FixedSpeed={before.FixedFanSpeed} CpuDuty={before.CpuFanDutyRaw} GpuDuty={before.GpuFanDutyRaw} RPM={before.Fan1Rpm}/{before.Fan2Rpm}");
+            Log($"Before restore: IsAvail={before.IsAvailable} FixedFan={before.FixedFanStatus} FixedSpeed={before.FixedFanSpeed} AutoFan={before.AutoFanStatus} StepFan={before.StepFanStatus} NvTgt={before.NvThermalTarget} DynBoost={before.DynamicBoostStatus} AiBoost={before.AiBoostStatus} CpuDuty={before.CpuFanDutyRaw} GpuDuty={before.GpuFanDutyRaw} RPM={before.Fan1Rpm}/{before.Fan2Rpm}");
 
-            FanWriteResult res = writer.ReleaseFixedFans(reader);
-            Log($"ReleaseFixedFans: Success={res.Success} Verified={res.Verified} Msg={res.Message}");
+            FailsafeRestoreResult restoreRes = EcWriteMutex.RunWithBoundedRestoreLock(
+                EcWriteMutex.DefaultGlobalMutexName,
+                EcWriteMutex.DefaultWatchdogWaitMs,
+                Log,
+                outcome =>
+                {
+                    Log($"[EC_MUTEX] Restore lock outcome: {outcome}");
+                    return HardwareFailsafeRestorer.Restore(
+                        lastState,
+                        statePath,
+                        new LiveFailsafeHardwareOps(reader, writer),
+                        Log);
+                });
 
-            bool planOk = RestoreOriginalPowerPlan(lastState, Log);
-            bool gpuOk = ResetGpuClocksIfNeeded(lastState, statePath, Log);
+            if (restoreRes.AllSucceeded)
+            {
+                WatchdogProtocol.SaveState(statePath, signaled with { WatchdogTriggered = true, RecoveryCompleted = true });
+            }
 
-            Thread.Sleep(3000);
+            Thread.Sleep(isHeartbeatTimeout ? 500 : 3000);
             EcTelemetry after = reader.ReadSnapshot();
-            Log($"After restore (+3s): IsAvail={after.IsAvailable} FixedFan={after.FixedFanStatus} FixedSpeed={after.FixedFanSpeed} CpuDuty={after.CpuFanDutyRaw} GpuDuty={after.GpuFanDutyRaw} RPM={after.Fan1Rpm}/{after.Fan2Rpm}");
+            Log($"After restore: IsAvail={after.IsAvailable} FixedFan={after.FixedFanStatus} FixedSpeed={after.FixedFanSpeed} AutoFan={after.AutoFanStatus} StepFan={after.StepFanStatus} NvTgt={after.NvThermalTarget} DynBoost={after.DynamicBoostStatus} AiBoost={after.AiBoostStatus} CpuDuty={after.CpuFanDutyRaw} GpuDuty={after.GpuFanDutyRaw} RPM={after.Fan1Rpm}/{after.Fan2Rpm}");
 
-            return (res.Success && res.Verified && planOk && gpuOk) ? 0 : 1;
+            return restoreRes.AllSucceeded ? 0 : 1;
         }
         catch (Exception ex)
         {
@@ -161,11 +222,21 @@ internal static class Program
             {
                 using var reader = new GigabyteWmiReader();
                 using var writer = new GigabyteWmiWriter();
-                FanWriteResult failSafe = writer.ReleaseFixedFans(reader);
-                Log($"Fail-safe ReleaseFixedFans: Success={failSafe.Success} Verified={failSafe.Verified} Msg={failSafe.Message}");
                 WatchdogState? lastState = WatchdogProtocol.LoadState(statePath);
-                _ = RestoreOriginalPowerPlan(lastState, Log);
-                _ = ResetGpuClocksIfNeeded(lastState, statePath, Log);
+                FailsafeRestoreResult failSafeRes = EcWriteMutex.RunWithBoundedRestoreLock(
+                    EcWriteMutex.DefaultGlobalMutexName,
+                    EcWriteMutex.DefaultWatchdogWaitMs,
+                    Log,
+                    outcome =>
+                    {
+                        Log($"[EC_MUTEX] Fatal fail-safe lock outcome: {outcome}");
+                        return HardwareFailsafeRestorer.Restore(
+                            lastState,
+                            statePath,
+                            new LiveFailsafeHardwareOps(reader, writer),
+                            Log);
+                    });
+                Log($"Fail-safe restore completed: AllSucceeded={failSafeRes.AllSucceeded}");
             }
             catch (Exception inner)
             {
@@ -173,73 +244,53 @@ internal static class Program
             }
             return 1;
         }
+        finally
+        {
+            powerEventListener?.Dispose();
+            parentProc?.Dispose();
+        }
     }
 
-    private static bool RestoreOriginalPowerPlan(WatchdogState? state, Action<string> log)
+    private static Process? TryOpenParentProcess(int pid, Action<string> log)
     {
-        if (string.IsNullOrWhiteSpace(state?.OriginalPowerPlanGuid))
-            return true;
-
-        if (!Guid.TryParse(state.OriginalPowerPlanGuid, out Guid origGuid))
+        try
         {
-            log($"RestorePowerPlan: invalid GUID '{state.OriginalPowerPlanGuid}'");
-            return false;
+            return Process.GetProcessById(pid);
         }
-
-        var powerCtrl = new WindowsPowerController();
-        if (powerCtrl.GetActivePlan(out Guid beforeGuid, out string beforeName))
-            log($"PowerPlan before restore: '{beforeName}' ({beforeGuid})");
-
-        bool ok = WindowsPowerController.RestorePlan(origGuid, out string msg);
-        log($"RestorePowerPlan: Success={ok} Msg={msg}");
-        return ok;
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            return null;
+        }
+        catch (Win32Exception ex)
+        {
+            log($"Win32Exception opening ParentPID={pid}: {ex.Message} (falling back to polling/heartbeat)");
+            return null;
+        }
     }
 
-    private static bool ResetGpuClocksIfNeeded(WatchdogState? state, string statePath, Action<string> log)
+    private static bool HasParentExited(Process? parentProc, int pid, ref bool loggedWin32Warning, Action<string> log)
     {
-        string? stateDir = Path.GetDirectoryName(statePath);
-        string stateDirMarker = !string.IsNullOrEmpty(stateDir)
-            ? Path.Combine(stateDir, "gpu-clock-lock.marker")
-            : GpuClockController.GetDefaultMarkerPath();
-        string defaultMarker = GpuClockController.GetDefaultMarkerPath();
-
-        string? markerToClear = File.Exists(stateDirMarker)
-            ? stateDirMarker
-            : (File.Exists(defaultMarker) ? defaultMarker : null);
-        GpuLockMarker? markerData = markerToClear != null ? GpuClockController.LoadMarker(markerToClear) : null;
-        int? origPowerLimit = state?.OriginalGpuPowerLimitWatts ?? markerData?.OriginalPowerLimitWatts;
-
-        if (state is not { GpuClocksLocked: true } && markerToClear == null && !origPowerLimit.HasValue)
-            return true;
-
-        GpuClockStatus before = GpuClockController.ReadClockStatus();
-        log($"GPU before reset: Success={before.Success} SM={before.CurrentSmMHz} MHz MaxSM={before.MaxSmMHz} MHz PState={before.PState} PowerLimit={before.PowerLimitW}W Enforced={before.EnforcedPowerLimitW}W AppClocksActive={before.AppClocksSettingActive}");
-
-        bool overallOk = true;
-        if (state is { GpuClocksLocked: true } || markerData is { MaxMHz: > 0 })
+        if (parentProc != null)
         {
-            GpuClockActionResult reset = GpuClockController.ResetGpuClocks(markerToClear ?? stateDirMarker);
-            log($"ResetGpuClocks: Success={reset.Success} Verified={reset.Verified} Msg={reset.Message}");
-            overallOk &= reset.Success;
+            try
+            {
+                return parentProc.HasExited;
+            }
+            catch (Win32Exception ex)
+            {
+                if (!loggedWin32Warning)
+                {
+                    loggedWin32Warning = true;
+                    log($"Win32Exception inspecting handle for PID={pid}: {ex.Message} (falling back to heartbeat timeout)");
+                }
+                return false;
+            }
+            catch (InvalidOperationException)
+            {
+                return true;
+            }
         }
 
-        if (origPowerLimit.HasValue)
-        {
-            GpuClockActionResult plRestore = GpuClockController.RestoreGpuPowerLimit(origPowerLimit.Value, markerToClear ?? stateDirMarker);
-            log($"RestoreGpuPowerLimit: Success={plRestore.Success} Verified={plRestore.Verified} Msg={plRestore.Message}");
-            overallOk &= plRestore.Success;
-        }
-
-        if (markerToClear != null)
-            GpuClockController.DeleteMarker(markerToClear);
-        if (File.Exists(defaultMarker))
-            GpuClockController.DeleteMarker(defaultMarker);
-
-        return overallOk;
-    }
-
-    private static bool HasProcessExited(int pid, ref bool loggedWin32Warning, Action<string> log)
-    {
         try
         {
             using Process p = Process.GetProcessById(pid);

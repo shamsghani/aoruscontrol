@@ -39,6 +39,34 @@ public sealed record CompanionAppsReport(
     string AutoPowerPlanStatus,
     string AfterburnerStatus);
 
+public sealed record LegacyReplayTransition(
+    DateTime TimestampLocal,
+    string Transition,
+    string Action,
+    int GpuTempC,
+    double? GpuFilteredC,
+    double? GpuSlopeCPerSec,
+    double? GpuProjectedC,
+    double? PowerWatts,
+    string Reason);
+
+public sealed record LegacyReplayReport
+{
+    public string CsvPath { get; init; } = string.Empty;
+    public string Format { get; init; } = string.Empty;
+    public bool Interpolated1Hz { get; init; }
+    public int RawSampleCount { get; init; }
+    public int EvaluatedSampleCount { get; init; }
+    public double MedianRawCadenceSec { get; init; }
+    public double DurationSeconds { get; init; }
+    public int GpuMinC { get; init; }
+    public int GpuMaxC { get; init; }
+    public double? PeakPowerW { get; init; }
+    public double? PeakGpuSlopeCPerSec { get; init; }
+    public string FinalState { get; init; } = string.Empty;
+    public IReadOnlyList<LegacyReplayTransition> Transitions { get; init; } = [];
+}
+
 public sealed record SessionSummaryReport
 {
     public string CsvPath { get; init; } = string.Empty;
@@ -70,6 +98,7 @@ public sealed record SessionSummaryReport
     public double GpuTimeAboveClampSec { get; init; }  // > 85 C
 
     public double BatteryDrainOnAcSeconds { get; init; }
+    public double SuspectedBatterySignFlipSeconds { get; init; }
     public double? MinBatteryRateOnAcWatts { get; init; }
     public int HwinfoThermalThrottleHitCount { get; init; }
     public int HwinfoPowerLimitHitCount { get; init; }
@@ -80,9 +109,14 @@ public sealed record SessionSummaryReport
 
     public int WouldWarnCount { get; init; }
     public int WouldClampCount { get; init; }
+    public int WouldModerateClampCount { get; init; }
+    public int WouldHardClampCount { get; init; }
     public int WouldStepDownCount { get; init; }
     public int WouldReleaseCount { get; init; }
     public int SensorFaultCount { get; init; }
+    public int RecordedGuardCutoffRowCount { get; init; }
+    public DateTime? FirstRecordedGuardCutoffLocal { get; init; }
+    public string? FirstRecordedGuardCutoffMessage { get; init; }
 
     public int EarlyPredictorCount { get; init; }
     public int OnTimePredictorCount { get; init; }
@@ -91,6 +125,32 @@ public sealed record SessionSummaryReport
     public IReadOnlyList<EventMarkEntry> Marks { get; init; } = [];
     public IReadOnlyList<GovernorTriggerEvent> Triggers { get; init; } = [];
     public IReadOnlyList<string> ThresholdProposals { get; init; } = [];
+}
+
+public sealed record FullCsvGuardCutoffScanResult
+{
+    public string CsvPath { get; init; } = string.Empty;
+    public int TotalRows { get; init; }
+    public int CutoffRowCount { get; init; }
+    public DateTime? FirstCutoffLocal { get; init; }
+    public string? FirstCutoffMessage { get; init; }
+    public DateTime? LastCutoffLocal { get; init; }
+    public bool HasCutoff => CutoffRowCount > 0;
+}
+
+public sealed record ThermalGuardReplayReport
+{
+    public string CsvPath { get; init; } = string.Empty;
+    public int RowCount { get; init; }
+    public int WarningRowCount { get; init; }
+    public int CutoffRowCount { get; init; }
+    public int TriggerRowCount { get; init; }
+    public DateTime? FirstWarningLocal { get; init; }
+    public string? FirstWarningMessage { get; init; }
+    public DateTime? FirstCutoffLocal { get; init; }
+    public string? FirstCutoffMessage { get; init; }
+    public int? PeakCpuC { get; init; }
+    public int? PeakGpuC { get; init; }
 }
 
 /// <summary>
@@ -104,7 +164,9 @@ public static class SessionAnalyzer
         DateTime Ts,
         bool? OnAc,
         double? BatteryRateW,
+        int? BatteryRemainingMWh,
         bool DrainOnAc,
+        bool SuspectedSignFlip,
         double? EcCpuC,
         double? GpuEcC,
         bool GpuEcZero,
@@ -113,6 +175,12 @@ public static class SessionAnalyzer
         double? GpuPowerW,
         int? Fan1Rpm,
         int? Fan2Rpm,
+        int? CpuFanDutyRaw,
+        int? GpuFanDutyRaw,
+        int? AutoFanStatus,
+        int? FixedFanStatus,
+        int? StepFanStatus,
+        int? NvThermalTarget,
         int? PcoreMaxMHz,
         int? EcoreMaxMHz,
         double? CpuPkgC,
@@ -133,7 +201,8 @@ public static class SessionAnalyzer
         string csvPath,
         GovernorConfig? config = null,
         string? optionalHwinfoCsvPath = null,
-        bool replayGovernor = false)
+        bool replayGovernor = false,
+        bool ignoreHwinfo = false)
     {
         if (!File.Exists(csvPath))
             throw new FileNotFoundException("Telemetry CSV not found.", csvPath);
@@ -160,6 +229,7 @@ public static class SessionAnalyzer
             col[hdr[i].Trim()] = i;
 
         var rows = new List<RowData>(lines.Length - 1);
+        var acDrainTracker = new AcBatteryDrainTracker();
         for (int r = 1; r < lines.Length; r++)
         {
             List<string> f = SplitCsvLine(lines[r]);
@@ -177,15 +247,22 @@ public static class SessionAnalyzer
             double? gPwr = TelemetrySanity.SanitizeGpuPowerWatts(GetDbl(f, col, "gpu_power_w"), out _);
             bool? onAc = GetBool(f, col, "on_ac");
             double? battRate = GetDbl(f, col, "battery_rate_w");
-            bool drainAc = (GetBool(f, col, "ac_battery_drain") == true) || (onAc == true && battRate < -1.0);
+            int? battRemMWh = GetInt(f, col, "battery_rem_mwh");
+            DateTime utcTs = DateTime.SpecifyKind(ts, DateTimeKind.Local).ToUniversalTime();
+            AcBatteryDrainState drainState = acDrainTracker.Update(utcTs, onAc, battRate, battRemMWh);
 
-            double? pkgC = GetDbl(f, col, "hwinfo_cpu_pkg_c");
-            double? coreMaxC = GetDbl(f, col, "hwinfo_core_max_c");
-            double? pkgW = GetDbl(f, col, "hwinfo_cpu_pkg_w");
-            double? hotC = GetDbl(f, col, "hwinfo_gpu_hotspot_c");
-            string hwThrot = GetStr(f, col, "hwinfo_throttle_flags");
+            int? cpuDutyRaw = GetInt(f, col, "cpu_duty_raw");
+            int? gpuDutyRaw = GetInt(f, col, "gpu_duty_raw");
+            int? fan1Rpm = TelemetrySanity.SanitizeFanRpm(GetInt(f, col, "fan1_rpm"), cpuDutyRaw);
+            int? fan2Rpm = TelemetrySanity.SanitizeFanRpm(GetInt(f, col, "fan2_rpm"), gpuDutyRaw);
 
-            if (hwinfoBySec != null && hwinfoBySec.TryGetValue(new DateTimeOffset(ts).ToUnixTimeSeconds(), out var ext))
+            double? pkgC = ignoreHwinfo ? null : GetDbl(f, col, "hwinfo_cpu_pkg_c");
+            double? coreMaxC = ignoreHwinfo ? null : GetDbl(f, col, "hwinfo_core_max_c");
+            double? pkgW = ignoreHwinfo ? null : GetDbl(f, col, "hwinfo_cpu_pkg_w");
+            double? hotC = ignoreHwinfo ? null : GetDbl(f, col, "hwinfo_gpu_hotspot_c");
+            string hwThrot = ignoreHwinfo ? "" : GetStr(f, col, "hwinfo_throttle_flags");
+
+            if (!ignoreHwinfo && hwinfoBySec != null && hwinfoBySec.TryGetValue(new DateTimeOffset(ts).ToUnixTimeSeconds(), out var ext))
             {
                 pkgC ??= ext.PkgC;
                 coreMaxC ??= ext.CoreMaxC;
@@ -199,15 +276,23 @@ public static class SessionAnalyzer
                 ts,
                 onAc,
                 battRate,
-                drainAc,
+                battRemMWh,
+                drainState.IsConfirmedDrain,
+                drainState.IsSuspectedSignFlip,
                 ecCpu,
                 gpuEc,
                 gpuEcZero,
                 gpuNv,
                 gpuT,
                 gPwr,
-                GetInt(f, col, "fan1_rpm"),
-                GetInt(f, col, "fan2_rpm"),
+                fan1Rpm,
+                fan2Rpm,
+                cpuDutyRaw,
+                gpuDutyRaw,
+                GetInt(f, col, "auto_fan"),
+                GetInt(f, col, "fixed_fan"),
+                GetInt(f, col, "step_fan"),
+                GetInt(f, col, "nv_thermal_target"),
                 GetInt(f, col, "pcore_max_mhz"),
                 GetInt(f, col, "ecore_max_mhz"),
                 pkgC,
@@ -221,7 +306,7 @@ public static class SessionAnalyzer
                 GetDbl(f, col, "cpu_slope_cs"),
                 GetDbl(f, col, "gpu_slope_cs"),
                 GetStr(f, col, "event_mark"),
-                GetStr(f, col, "hwinfo_aux_temps"),
+                ignoreHwinfo ? "" : GetStr(f, col, "hwinfo_aux_temps"),
                 GetStr(f, col, "running_apps")));
         }
 
@@ -242,7 +327,13 @@ public static class SessionAnalyzer
                     GpuTempC = row.GpuEcZero ? 0 : RoundInt(row.GpuEcC),
                     GpuTempSleeping = row.GpuEcZero,
                     Fan1Rpm = row.Fan1Rpm,
-                    Fan2Rpm = row.Fan2Rpm
+                    Fan2Rpm = row.Fan2Rpm,
+                    CpuFanDutyRaw = row.CpuFanDutyRaw,
+                    GpuFanDutyRaw = row.GpuFanDutyRaw,
+                    AutoFanStatus = row.AutoFanStatus,
+                    FixedFanStatus = row.FixedFanStatus,
+                    StepFanStatus = row.StepFanStatus,
+                    NvThermalTarget = row.NvThermalTarget
                 };
                 var gpu = new GpuTelemetry
                 {
@@ -250,19 +341,20 @@ public static class SessionAnalyzer
                     TempC = RoundInt(row.GpuNvmlC),
                     PowerWatts = row.GpuPowerW
                 };
-                HwinfoTelemetry? hw = (row.CpuPkgC.HasValue || row.CpuPkgW.HasValue)
+                HwinfoTelemetry? hw = (row.CpuPkgC.HasValue || row.CpuPkgW.HasValue || row.GpuHotspotC.HasValue)
                     ? new HwinfoTelemetry
                     {
                         IsAvailable = true,
                         CpuPackageTempC = row.CpuPkgC,
-                        CpuPackagePowerW = row.CpuPkgW
+                        CpuPackagePowerW = row.CpuPkgW,
+                        GpuHotspotTempC = row.GpuHotspotC
                     }
                     : null;
 
                 GovernorEvaluation ev = replayGov.Evaluate(utcTs, ec, gpu, row.OnAc, hw);
                 rows[i] = row with
                 {
-                    GovState = ev.State.ToString(),
+                    GovState = ev.StateDisplayName,
                     GovAction = ev.IntendedAction == GovernorAction.None ? "None" : ev.IntendedAction.ToString(),
                     CpuSlope = ev.Cpu.SlopeCPerSec,
                     GpuSlope = ev.Gpu.SlopeCPerSec
@@ -270,7 +362,7 @@ public static class SessionAnalyzer
             }
         }
 
-        double totalDur = 0, acDur = 0, batDur = 0, drainAcDur = 0;
+        double totalDur = 0, acDur = 0, batDur = 0, drainAcDur = 0, signFlipDur = 0;
         double cpuWarnDur = 0, cpuAlarmDur = 0, cpuClampDur = 0;
         double gpuWarnDur = 0, gpuAlarmDur = 0, gpuClampDur = 0;
         double? minAcRate = null;
@@ -280,7 +372,7 @@ public static class SessionAnalyzer
         var triggers = new List<GovernorTriggerEvent>();
         var auxBuckets = new Dictionary<string, List<double>>(StringComparer.OrdinalIgnoreCase);
         int appRecordedRows = 0, gccRows = 0, appPlanRows = 0, afterburnerRows = 0;
-        int warnCnt = 0, clampCnt = 0, stepCnt = 0, relCnt = 0, faultCnt = 0;
+        int warnCnt = 0, modClampCnt = 0, hardClampCnt = 0, stepCnt = 0, relCnt = 0, faultCnt = 0;
         int earlyCnt = 0, onTimeCnt = 0, lateCnt = 0;
 
         for (int i = 0; i < rows.Count; i++)
@@ -295,6 +387,7 @@ public static class SessionAnalyzer
             if (row.OnAc == true && row.BatteryRateW.HasValue)
                 minAcRate = minAcRate.HasValue ? Math.Min(minAcRate.Value, row.BatteryRateW.Value) : row.BatteryRateW.Value;
             if (row.DrainOnAc) drainAcDur += dt;
+            else if (row.SuspectedSignFlip) signFlipDur += dt;
 
             double? cpuEff = row.CpuPkgC ?? row.EcCpuC;
             if (cpuEff.HasValue)
@@ -359,10 +452,16 @@ public static class SessionAnalyzer
                     else if (timing == "late") lateCnt++;
                     break;
                 case "WouldClampPower":
-                    clampCnt++;
+                    modClampCnt++;
                     timing = ClassifyClampTiming(rows, i);
                     if (timing == "late") lateCnt++;
                     break;
+                case "WouldEscalateToHardClamp":
+                    hardClampCnt++;
+                    timing = ClassifyClampTiming(rows, i);
+                    if (timing == "late") lateCnt++;
+                    break;
+                case "WouldStepDownToModerate":
                 case "WouldStepDownToWarning":
                     stepCnt++;
                     timing = "step-down";
@@ -416,10 +515,13 @@ public static class SessionAnalyzer
             FormatAppPresence(appPlanRows, appRecordedRows),
             FormatAppPresence(afterburnerRows, appRecordedRows));
 
+        int clampCnt = modClampCnt + hardClampCnt;
         List<string> proposals = BuildThresholdProposals(
             cfg, ecCpuStats, pkgStats, gpuStats, hotStats,
             drainAcDur, minAcRate, hwThermalThrotHits, nvmlThrotHits,
             earlyCnt, onTimeCnt, lateCnt, warnCnt, clampCnt);
+
+        FullCsvGuardCutoffScanResult guardScan = ScanLiveCsvForGuardCutoffs(csvPath);
 
         return new SessionSummaryReport
         {
@@ -449,6 +551,7 @@ public static class SessionAnalyzer
             GpuTimeAboveAlarmSec = Math.Round(gpuAlarmDur, 1),
             GpuTimeAboveClampSec = Math.Round(gpuClampDur, 1),
             BatteryDrainOnAcSeconds = Math.Round(drainAcDur, 1),
+            SuspectedBatterySignFlipSeconds = Math.Round(signFlipDur, 1),
             MinBatteryRateOnAcWatts = minAcRate,
             HwinfoThermalThrottleHitCount = hwThermalThrotHits,
             HwinfoPowerLimitHitCount = hwPwrLimHits,
@@ -456,10 +559,15 @@ public static class SessionAnalyzer
             CompanionApps = companionApps,
             HwinfoAuxTempStats = auxStats,
             WouldWarnCount = warnCnt,
-            WouldClampCount = clampCnt,
+            WouldClampCount = modClampCnt + hardClampCnt,
+            WouldModerateClampCount = modClampCnt,
+            WouldHardClampCount = hardClampCnt,
             WouldStepDownCount = stepCnt,
             WouldReleaseCount = relCnt,
             SensorFaultCount = faultCnt,
+            RecordedGuardCutoffRowCount = guardScan.CutoffRowCount,
+            FirstRecordedGuardCutoffLocal = guardScan.FirstCutoffLocal,
+            FirstRecordedGuardCutoffMessage = guardScan.FirstCutoffMessage,
             EarlyPredictorCount = earlyCnt,
             OnTimePredictorCount = onTimeCnt,
             LatePredictorCount = lateCnt,
@@ -499,9 +607,16 @@ public static class SessionAnalyzer
             sb.AppendLine($"- **HWiNFO CPU Package:** Avg {FmtD(r.HwinfoCpuPkgTempC.Avg)}°C | Peak {FmtD(r.HwinfoCpuPkgTempC.Max)}°C | CoreMax Peak {FmtD(r.HwinfoCoreMaxTempC.Max)}°C | PkgPower Avg/Peak {FmtD(r.HwinfoCpuPkgPowerW.Avg)}/{FmtD(r.HwinfoCpuPkgPowerW.Max)} W");
         sb.AppendLine($"- **GPU Core / Hotspot:** Avg {FmtD(r.GpuTempC.Avg)}°C | Peak {FmtD(r.GpuTempC.Max)}°C | Hotspot Peak {FmtD(r.GpuHotspotTempC.Max)}°C | GPU Power Avg/Peak {FmtD(r.GpuPowerW.Avg)}/{FmtD(r.GpuPowerW.Max)} W");
         sb.AppendLine($"- **Fans / Clocks:** Fan1 Avg/Peak {FmtD(r.Fan1Rpm.Avg)}/{FmtD(r.Fan1Rpm.Max)} RPM | Fan2 {FmtD(r.Fan2Rpm.Avg)}/{FmtD(r.Fan2Rpm.Max)} RPM | P-max Peak {FmtD(r.PcoreMaxMHz.Max)} MHz | E-max Peak {FmtD(r.EcoreMaxMHz.Max)} MHz");
-        sb.AppendLine($"- **Battery on AC & Flags:** AC drain time = {r.BatteryDrainOnAcSeconds:F0}s (min rate {FmtD(r.MinBatteryRateOnAcWatts)} W) | HWiNFO Thermal/PROCHOT = {r.HwinfoThermalThrottleHitCount} | HWiNFO PowerLimit = {r.HwinfoPowerLimitHitCount} | NVML Thermal = {r.NvmlThermalThrottleHitCount}");
+        string signFlipNote = r.SuspectedBatterySignFlipSeconds > 0
+            ? $" (suspected EC sign-flip: {r.SuspectedBatterySignFlipSeconds:F0}s)"
+            : "";
+        sb.AppendLine($"- **Battery on AC & Flags:** AC drain time = {r.BatteryDrainOnAcSeconds:F0}s{signFlipNote} (min rate {FmtD(r.MinBatteryRateOnAcWatts)} W) | HWiNFO Thermal/PROCHOT = {r.HwinfoThermalThrottleHitCount} | HWiNFO PowerLimit = {r.HwinfoPowerLimitHitCount} | NVML Thermal = {r.NvmlThermalThrottleHitCount}");
         sb.AppendLine($"- **Time Above Thresholds:** CPU >87°C: {r.CpuTimeAboveWarnSec:F0}s | >=88°C: {r.CpuTimeAboveAlarmSec:F0}s | >95°C: {r.CpuTimeAboveClampSec:F0}s || GPU >80°C: {r.GpuTimeAboveWarnSec:F0}s | >=82°C: {r.GpuTimeAboveAlarmSec:F0}s | >85°C: {r.GpuTimeAboveClampSec:F0}s");
-        sb.AppendLine($"- **Governor Counterfactuals:** WouldWarn={r.WouldWarnCount}, WouldClamp={r.WouldClampCount}, StepDown={r.WouldStepDownCount}, Release={r.WouldReleaseCount}, SensorFault={r.SensorFaultCount}");
+        sb.AppendLine($"- **Governor Counterfactuals:** WouldWarn={r.WouldWarnCount}, WouldClamp={r.WouldClampCount} (Mod={r.WouldModerateClampCount}, Hard={r.WouldHardClampCount}), StepDown={r.WouldStepDownCount}, Release={r.WouldReleaseCount}, SensorFault={r.SensorFaultCount}");
+        if (r.RecordedGuardCutoffRowCount > 0)
+            sb.AppendLine($"- **Recorded ThermalGuard Cutoffs (Full CSV):** {r.RecordedGuardCutoffRowCount} rows — first at `{r.FirstRecordedGuardCutoffLocal:yyyy-MM-dd HH:mm:ss.fff}` ({r.FirstRecordedGuardCutoffMessage})");
+        else
+            sb.AppendLine("- **Recorded ThermalGuard Cutoffs (Full CSV):** 0 rows");
         sb.AppendLine($"- **Trend Predictor Timing:** Early={r.EarlyPredictorCount}, OnTime={r.OnTimePredictorCount}, Late={r.LatePredictorCount}");
 
         if (r.HwinfoAuxTempStats.Count > 0)
@@ -599,7 +714,7 @@ public static class SessionAnalyzer
             double jCpu = rows[j].CpuPkgC ?? rows[j].EcCpuC ?? 0;
             double jGpu = rows[j].GpuC ?? 0;
             if (jCpu > cfg.CpuWarnC || jGpu > cfg.GpuWarnC) crossedWarnWithin20s = true;
-            if (!firstClampTs.HasValue && (jCpu > cfg.CpuClampC || jGpu > cfg.GpuClampC || rows[j].GovAction == "WouldClampPower"))
+            if (!firstClampTs.HasValue && (jCpu > cfg.CpuClampC || jGpu > cfg.GpuClampC || rows[j].GovAction is "WouldClampPower" or "WouldEscalateToHardClamp"))
                 firstClampTs = rows[j].Ts;
         }
 
@@ -786,5 +901,398 @@ public static class SessionAnalyzer
             }
             list.Add(val);
         }
+    }
+
+    private sealed record LegacySample(
+        DateTime Ts,
+        int GpuTempC,
+        double? PowerWatts,
+        int? Fan1Rpm,
+        int? Fan2Rpm);
+
+    public static LegacyReplayReport ReplayLegacyGpuCsv(
+        string csvPath,
+        GovernorConfig? config = null,
+        bool interpolateTo1Hz = true)
+    {
+        if (!File.Exists(csvPath))
+            throw new FileNotFoundException("Legacy GPU CSV not found.", csvPath);
+
+        byte[] rawBytes = File.ReadAllBytes(csvPath);
+        int startOff = (rawBytes.Length >= 2 && rawBytes[0] == 0xFF && rawBytes[1] == 0xFE)
+                       || (rawBytes.Length >= 2 && rawBytes[0] == 0xFE && rawBytes[1] == 0xFF)
+            ? 2
+            : 0;
+        byte[] noNulls = rawBytes.Skip(startOff).Where(b => b != 0).ToArray();
+        string decoded = Encoding.UTF8.GetString(noNulls).TrimStart('\uFEFF');
+        string[] lines = decoded.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        if (lines.Length < 2)
+            throw new InvalidDataException($"Legacy GPU CSV has fewer than 2 lines: {csvPath}");
+
+        List<string> hdr = SplitCsvLine(lines[0]).Select(h => h.Trim()).ToList();
+        var col = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < hdr.Count; i++)
+            col[hdr[i]] = i;
+
+        bool isGccFormat = col.ContainsKey("time") && col.ContainsKey("temp");
+        bool isNvidiaSmiFormat = col.ContainsKey("timestamp") && col.ContainsKey("temperature.gpu");
+        if (!isGccFormat && !isNvidiaSmiFormat)
+            throw new InvalidDataException($"Unrecognized legacy GPU CSV header in {csvPath}: {lines[0]}");
+
+        var rawSamples = new List<LegacySample>(lines.Length - 1);
+        DateTime fallbackDate = new(2026, 12, 10);
+
+        for (int r = 1; r < lines.Length; r++)
+        {
+            List<string> f = SplitCsvLine(lines[r]);
+            if (f.Count < 2) continue;
+
+            if (isNvidiaSmiFormat)
+            {
+                string tsStr = GetStr(f, col, "timestamp");
+                if (!DateTime.TryParse(tsStr, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out DateTime ts))
+                    continue;
+                int? gTemp = ParseLeadingInt(GetStr(f, col, "temperature.gpu"));
+                if (!gTemp.HasValue) continue;
+                double? gPwr = ParseLeadingDouble(GetStr(f, col, "power.draw [W]"));
+                rawSamples.Add(new LegacySample(ts, gTemp.Value, gPwr, null, null));
+            }
+            else
+            {
+                string timeStr = GetStr(f, col, "time");
+                if (!TimeSpan.TryParse(timeStr, CultureInfo.InvariantCulture, out TimeSpan tod))
+                    continue;
+                int? gTemp = ParseLeadingInt(GetStr(f, col, "temp"));
+                if (!gTemp.HasValue) continue;
+                double? gPwr = ParseLeadingDouble(GetStr(f, col, "power"));
+                int? rpm1 = ParseLeadingInt(GetStr(f, col, "rpm1"));
+                int? rpm2 = ParseLeadingInt(GetStr(f, col, "rpm2"));
+                rawSamples.Add(new LegacySample(fallbackDate.Add(tod), gTemp.Value, gPwr, rpm1, rpm2));
+            }
+        }
+
+        if (rawSamples.Count == 0)
+            throw new InvalidDataException($"No valid rows parsed from {csvPath}");
+
+        var dts = new List<double>();
+        for (int i = 1; i < rawSamples.Count; i++)
+            dts.Add((rawSamples[i].Ts - rawSamples[i - 1].Ts).TotalSeconds);
+        dts.Sort();
+        double medianCadence = dts.Count > 0 ? Math.Round(dts[dts.Count / 2], 2) : 0.0;
+
+        List<LegacySample> evalSamples = interpolateTo1Hz
+            ? ExpandLegacySamplesTo1Hz(rawSamples)
+            : rawSamples;
+
+        GovernorConfig cfg = config ?? new GovernorConfig();
+        var gov = new TemperatureGovernor(cfg);
+        var transitions = new List<LegacyReplayTransition>();
+        double? peakSlope = null;
+        string finalState = GovernorState.Normal.ToString();
+        string prevStateDisplay = GovernorState.Normal.ToString();
+
+        for (int i = 0; i < evalSamples.Count; i++)
+        {
+            LegacySample s = evalSamples[i];
+            DateTime utc = DateTime.SpecifyKind(s.Ts, DateTimeKind.Local).ToUniversalTime();
+            var ec = new EcTelemetry
+            {
+                IsAvailable = true,
+                CpuTempC = 70 + (i % 2), // inert oscillating CPU baseline so only GPU is tested
+                GpuTempC = s.GpuTempC,
+                Fan1Rpm = s.Fan1Rpm,
+                Fan2Rpm = s.Fan2Rpm
+            };
+            var gpu = new GpuTelemetry
+            {
+                IsAvailable = true,
+                TempC = s.GpuTempC,
+                PowerWatts = s.PowerWatts
+            };
+
+            GovernorEvaluation ev = gov.Evaluate(utc, ec, gpu, onAcPower: true);
+            string curStateDisplay = ev.StateDisplayName;
+            finalState = curStateDisplay;
+            if (ev.Gpu.SlopeCPerSec.HasValue)
+                peakSlope = peakSlope.HasValue ? Math.Max(peakSlope.Value, ev.Gpu.SlopeCPerSec.Value) : ev.Gpu.SlopeCPerSec.Value;
+
+            if (ev.StateChanged || ev.IntendedAction != GovernorAction.None)
+            {
+                transitions.Add(new LegacyReplayTransition(
+                    s.Ts,
+                    $"{prevStateDisplay} -> {curStateDisplay}",
+                    ev.IntendedAction.ToString(),
+                    s.GpuTempC,
+                    ev.Gpu.FilteredTempC,
+                    ev.Gpu.SlopeCPerSec,
+                    ev.Gpu.ProjectedTempC,
+                    s.PowerWatts.HasValue ? Math.Round(s.PowerWatts.Value, 1) : null,
+                    ev.Reason));
+            }
+            prevStateDisplay = curStateDisplay;
+        }
+
+        double totalDur = (rawSamples[^1].Ts - rawSamples[0].Ts).TotalSeconds;
+        double? peakPwr = rawSamples.Where(s => s.PowerWatts.HasValue).Select(s => s.PowerWatts!.Value).DefaultIfEmpty().Max();
+        if (!rawSamples.Any(s => s.PowerWatts.HasValue)) peakPwr = null;
+
+        return new LegacyReplayReport
+        {
+            CsvPath = csvPath,
+            Format = isNvidiaSmiFormat ? "nvidia-smi (5s CSV)" : "GCC/NVML (5s mixed UTF-16LE CSV)",
+            Interpolated1Hz = interpolateTo1Hz,
+            RawSampleCount = rawSamples.Count,
+            EvaluatedSampleCount = evalSamples.Count,
+            MedianRawCadenceSec = medianCadence,
+            DurationSeconds = Math.Round(totalDur, 1),
+            GpuMinC = rawSamples.Min(s => s.GpuTempC),
+            GpuMaxC = rawSamples.Max(s => s.GpuTempC),
+            PeakPowerW = peakPwr.HasValue ? Math.Round(peakPwr.Value, 1) : null,
+            PeakGpuSlopeCPerSec = peakSlope,
+            FinalState = finalState,
+            Transitions = transitions
+        };
+    }
+
+    private static List<LegacySample> ExpandLegacySamplesTo1Hz(List<LegacySample> raw)
+    {
+        if (raw.Count <= 1) return [.. raw];
+        var result = new List<LegacySample>();
+
+        for (int i = 0; i < raw.Count - 1; i++)
+        {
+            LegacySample a = raw[i];
+            LegacySample b = raw[i + 1];
+            double spanSec = (b.Ts - a.Ts).TotalSeconds;
+            int steps = Math.Max(1, (int)Math.Floor(spanSec));
+            for (int k = 0; k < steps; k++)
+            {
+                double frac = k / (double)steps;
+                int temp = (int)Math.Round(a.GpuTempC + (b.GpuTempC - a.GpuTempC) * frac);
+                double? pwr = a.PowerWatts.HasValue && b.PowerWatts.HasValue
+                    ? a.PowerWatts.Value + (b.PowerWatts.Value - a.PowerWatts.Value) * frac
+                    : (a.PowerWatts ?? b.PowerWatts);
+                int? rpm1 = a.Fan1Rpm.HasValue && b.Fan1Rpm.HasValue
+                    ? (int)Math.Round(a.Fan1Rpm.Value + (b.Fan1Rpm.Value - a.Fan1Rpm.Value) * frac)
+                    : (a.Fan1Rpm ?? b.Fan1Rpm);
+                int? rpm2 = a.Fan2Rpm.HasValue && b.Fan2Rpm.HasValue
+                    ? (int)Math.Round(a.Fan2Rpm.Value + (b.Fan2Rpm.Value - a.Fan2Rpm.Value) * frac)
+                    : (a.Fan2Rpm ?? b.Fan2Rpm);
+                result.Add(new LegacySample(a.Ts.AddSeconds(k), temp, pwr, rpm1, rpm2));
+            }
+        }
+
+        result.Add(raw[^1]);
+        return result;
+    }
+
+    private static int? ParseLeadingInt(string text)
+    {
+        double? d = ParseLeadingDouble(text);
+        return d.HasValue ? (int)Math.Round(d.Value) : null;
+    }
+
+    /// <summary>
+    /// Scans every row of a telemetry CSV (including unmarked inter-phase gaps and cooldown rows,
+    /// safe while live logging is active via FileShare.ReadWrite) for recorded guard_state == Cutoff.
+    /// </summary>
+    public static FullCsvGuardCutoffScanResult ScanLiveCsvForGuardCutoffs(string csvPath)
+    {
+        if (!File.Exists(csvPath))
+            throw new FileNotFoundException("Telemetry CSV not found.", csvPath);
+
+        string[] lines;
+        using (var fs = new FileStream(csvPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        using (var sr = new StreamReader(fs, Encoding.UTF8))
+        {
+            lines = sr.ReadToEnd().Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        }
+
+        if (lines.Length < 2)
+            return new FullCsvGuardCutoffScanResult { CsvPath = csvPath };
+
+        List<string> hdr = SplitCsvLine(lines[0]);
+        var col = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < hdr.Count; i++)
+            col[hdr[i].Trim()] = i;
+
+        int totalRows = 0;
+        int cutoffRows = 0;
+        DateTime? firstCutTs = null;
+        string? firstCutMsg = null;
+        DateTime? lastCutTs = null;
+
+        for (int r = 1; r < lines.Length; r++)
+        {
+            List<string> f = SplitCsvLine(lines[r]);
+            if (f.Count < 4) continue;
+            totalRows++;
+
+            string guardState = GetStr(f, col, "guard_state");
+            if (string.Equals(guardState, "Cutoff", StringComparison.OrdinalIgnoreCase))
+            {
+                cutoffRows++;
+                DateTime? ts = DateTime.TryParse(GetStr(f, col, "timestamp_local"), CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out DateTime parsed)
+                    ? parsed
+                    : null;
+                if (!firstCutTs.HasValue)
+                {
+                    firstCutTs = ts;
+                    firstCutMsg = GetStr(f, col, "guard_message");
+                }
+                if (ts.HasValue)
+                    lastCutTs = ts;
+            }
+        }
+
+        return new FullCsvGuardCutoffScanResult
+        {
+            CsvPath = csvPath,
+            TotalRows = totalRows,
+            CutoffRowCount = cutoffRows,
+            FirstCutoffLocal = firstCutTs,
+            FirstCutoffMessage = firstCutMsg,
+            LastCutoffLocal = lastCutTs
+        };
+    }
+
+    public static ThermalGuardReplayReport ReplayThermalGuard(
+        string csvPath,
+        int cpuWarnC = 84,
+        int cpuCutoffC = 88,
+        int gpuWarnC = 79,
+        int gpuCutoffC = 82,
+        int? gpuHotspotCutoffC = 98,
+        int consecutiveSamplesRequired = 2,
+        DateTime? windowStartLocal = null,
+        DateTime? windowEndLocal = null)
+    {
+        if (!File.Exists(csvPath))
+            throw new FileNotFoundException("Telemetry CSV not found.", csvPath);
+
+        string[] lines;
+        using (var fs = new FileStream(csvPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        using (var sr = new StreamReader(fs, Encoding.UTF8))
+        {
+            lines = sr.ReadToEnd().Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        }
+
+        if (lines.Length < 2)
+            return new ThermalGuardReplayReport { CsvPath = csvPath };
+
+        List<string> hdr = SplitCsvLine(lines[0]);
+        var col = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < hdr.Count; i++)
+            col[hdr[i].Trim()] = i;
+
+        var guard = new ThermalGuard
+        {
+            CpuWarnC = cpuWarnC,
+            CpuCutoffC = cpuCutoffC,
+            GpuWarnC = gpuWarnC,
+            GpuCutoffC = gpuCutoffC,
+            GpuHotspotCutoffC = gpuHotspotCutoffC,
+            ConsecutiveSamplesRequired = consecutiveSamplesRequired
+        };
+        var triggerGuard = new ThermalGuard
+        {
+            CpuWarnC = cpuWarnC,
+            CpuCutoffC = cpuCutoffC,
+            GpuWarnC = gpuWarnC,
+            GpuCutoffC = gpuCutoffC,
+            GpuHotspotCutoffC = gpuHotspotCutoffC,
+            ConsecutiveSamplesRequired = consecutiveSamplesRequired
+        };
+
+        int rowCount = 0;
+        int warnRows = 0;
+        int cutoffRows = 0;
+        int triggerRows = 0;
+        DateTime? firstWarnTs = null;
+        string? firstWarnMsg = null;
+        DateTime? firstCutTs = null;
+        string? firstCutMsg = null;
+
+        for (int r = 1; r < lines.Length; r++)
+        {
+            List<string> f = SplitCsvLine(lines[r]);
+            if (f.Count < 4) continue;
+            if (!DateTime.TryParse(GetStr(f, col, "timestamp_local"), CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out DateTime ts))
+                continue;
+            if (windowStartLocal.HasValue && ts < windowStartLocal.Value) continue;
+            if (windowEndLocal.HasValue && ts >= windowEndLocal.Value) continue;
+
+            rowCount++;
+            int? cpuEc = GetInt(f, col, "cpu_temp_c");
+            int? gpuEc = GetInt(f, col, "gpu_temp_ec_c");
+            int? gpuNv = GetInt(f, col, "gpu_temp_nvml_c");
+            double? gpuPowerW = TelemetrySanity.SanitizeGpuPowerWatts(GetDbl(f, col, "gpu_power_w"), out _);
+            double? pkgC = GetDbl(f, col, "hwinfo_cpu_pkg_c");
+            double? coreMaxC = GetDbl(f, col, "hwinfo_core_max_c");
+            double? hotC = GetDbl(f, col, "hwinfo_gpu_hotspot_c");
+
+            var ec = new EcTelemetry { IsAvailable = true, CpuTempC = cpuEc, GpuTempC = gpuEc };
+            var gpu = new GpuTelemetry { IsAvailable = gpuNv.HasValue, TempC = gpuNv, PowerWatts = gpuPowerW };
+            var hwinfo = new HwinfoTelemetry
+            {
+                IsAvailable = pkgC.HasValue || coreMaxC.HasValue || hotC.HasValue,
+                CpuPackageTempC = pkgC,
+                CoreMaxTempC = coreMaxC,
+                GpuHotspotTempC = hotC
+            };
+
+            var (state, msg) = guard.Evaluate(ec, gpu, hwinfo);
+            var (trigState, _) = triggerGuard.Evaluate(ec, gpu, hwinfo);
+            if (trigState == GuardState.Cutoff)
+            {
+                triggerRows++;
+                triggerGuard.ResetCutoff();
+            }
+
+            if (state == GuardState.Warning)
+            {
+                warnRows++;
+                if (!firstWarnTs.HasValue)
+                {
+                    firstWarnTs = ts;
+                    firstWarnMsg = msg;
+                }
+            }
+            else if (state == GuardState.Cutoff)
+            {
+                cutoffRows++;
+                if (!firstCutTs.HasValue)
+                {
+                    firstCutTs = ts;
+                    firstCutMsg = msg;
+                }
+            }
+        }
+
+        return new ThermalGuardReplayReport
+        {
+            CsvPath = csvPath,
+            RowCount = rowCount,
+            WarningRowCount = warnRows,
+            CutoffRowCount = cutoffRows,
+            TriggerRowCount = triggerRows,
+            FirstWarningLocal = firstWarnTs,
+            FirstWarningMessage = firstWarnMsg,
+            FirstCutoffLocal = firstCutTs,
+            FirstCutoffMessage = firstCutMsg,
+            PeakCpuC = guard.PeakCpuC,
+            PeakGpuC = guard.PeakGpuC
+        };
+    }
+
+    private static double? ParseLeadingDouble(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        string s = text.Trim();
+        int end = 0;
+        while (end < s.Length && (char.IsDigit(s[end]) || s[end] is '.' or '-' or '+'))
+            end++;
+        if (end == 0) return null;
+        return double.TryParse(s[..end], NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : null;
     }
 }

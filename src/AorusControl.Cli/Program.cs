@@ -24,6 +24,11 @@ internal static class Program
         bool diff = false;
         bool governor = false;
         bool testFanWatchdog = false;
+        bool testEcWatchdog = false;
+        bool probeWmiCoupling = false;
+        bool restoreDynamicBoost = false;
+        bool gpuSweep = false;
+        string? ecTarget = null;
         bool verifyCpuCaps = false;
         bool testPowerWatchdog = false;
         bool reclonePlan = false;
@@ -31,11 +36,14 @@ internal static class Program
         bool testGpuWatchdog = false;
         bool testGpuPowerLimit = false;
         bool checkStaleGpuLock = false;
+        bool probeGpuBoost = false;
         bool sampleCpuTemp = false;
         bool checkCrash = false;
         bool replayGovernor = false;
+        bool noHwinfo = false;
         bool listHwinfoTemps = false;
         string? analyzeSessionCsv = null;
+        string? replayLegacyGpuCsv = null;
         string? hwinfoCsvPath = null;
         string? basePlanName = null;
         int fanDuty = 180;
@@ -80,6 +88,21 @@ internal static class Program
                 case "--test-fan-watchdog":
                     testFanWatchdog = true;
                     break;
+                case "--test-ec-watchdog":
+                    testEcWatchdog = true;
+                    break;
+                case "--probe-wmi-coupling":
+                    probeWmiCoupling = true;
+                    break;
+                case "--restore-dynamic-boost":
+                    restoreDynamicBoost = true;
+                    break;
+                case "--gpu-sweep":
+                    gpuSweep = true;
+                    break;
+                case "--target" when i + 1 < args.Length:
+                    ecTarget = args[++i];
+                    break;
                 case "--verify-cpu-caps":
                     verifyCpuCaps = true;
                     break;
@@ -104,6 +127,9 @@ internal static class Program
                 case "--check-stale-gpu-lock":
                     checkStaleGpuLock = true;
                     break;
+                case "--probe-gpu-boost":
+                    probeGpuBoost = true;
+                    break;
                 case "--sample-cpu-temp":
                     sampleCpuTemp = true;
                     break;
@@ -116,8 +142,14 @@ internal static class Program
                 case "--analyze-session" when i + 1 < args.Length:
                     analyzeSessionCsv = args[++i];
                     break;
+                case "--replay-legacy-gpu" when i + 1 < args.Length:
+                    replayLegacyGpuCsv = args[++i];
+                    break;
                 case "--replay-governor":
                     replayGovernor = true;
+                    break;
+                case "--no-hwinfo":
+                    noHwinfo = true;
                     break;
                 case "--list-hwinfo-temps":
                     listHwinfoTemps = true;
@@ -184,10 +216,11 @@ internal static class Program
         }
 
         int modeCount = (once ? 1 : 0) + (cli ? 1 : 0) + (diff ? 1 : 0) + (governor ? 1 : 0)
-                      + (testFanWatchdog ? 1 : 0) + (verifyCpuCaps ? 1 : 0) + (testPowerWatchdog ? 1 : 0)
+                      + (testFanWatchdog ? 1 : 0) + (testEcWatchdog ? 1 : 0) + (probeWmiCoupling ? 1 : 0) + (restoreDynamicBoost ? 1 : 0) + (gpuSweep ? 1 : 0) + (verifyCpuCaps ? 1 : 0) + (testPowerWatchdog ? 1 : 0)
                       + (reclonePlan ? 1 : 0) + (verifyGpuLock ? 1 : 0) + (testGpuWatchdog ? 1 : 0)
-                      + (testGpuPowerLimit ? 1 : 0) + (checkStaleGpuLock ? 1 : 0) + (sampleCpuTemp ? 1 : 0)
+                      + (testGpuPowerLimit ? 1 : 0) + (checkStaleGpuLock ? 1 : 0) + (probeGpuBoost ? 1 : 0) + (sampleCpuTemp ? 1 : 0)
                       + (checkCrash ? 1 : 0) + (listHwinfoTemps ? 1 : 0) + (!string.IsNullOrWhiteSpace(analyzeSessionCsv) ? 1 : 0)
+                      + (!string.IsNullOrWhiteSpace(replayLegacyGpuCsv) ? 1 : 0)
                       + (setChargeFull ? 1 : 0) + (setChargeLimit.HasValue ? 1 : 0);
         if (modeCount != 1)
         {
@@ -202,8 +235,11 @@ internal static class Program
         if (listHwinfoTemps)
             return RunListHwinfoTemps();
 
+        if (!string.IsNullOrWhiteSpace(replayLegacyGpuCsv))
+            return RunReplayLegacyGpu(replayLegacyGpuCsv);
+
         if (!string.IsNullOrWhiteSpace(analyzeSessionCsv))
-            return RunAnalyzeSession(analyzeSessionCsv, hwinfoCsvPath, replayGovernor);
+            return RunAnalyzeSession(analyzeSessionCsv, hwinfoCsvPath, replayGovernor, noHwinfo);
 
         if (sampleCpuTemp)
             return RunSampleCpuTemp(sampleCount, noNvml);
@@ -213,6 +249,18 @@ internal static class Program
 
         if (testFanWatchdog)
             return RunTestFanWatchdog(fanDuty);
+
+        if (testEcWatchdog)
+            return RunTestEcWatchdog(ecTarget);
+
+        if (probeWmiCoupling)
+            return RunProbeWmiCoupling();
+
+        if (restoreDynamicBoost)
+            return RunRestoreDynamicBoost();
+
+        if (gpuSweep)
+            return RunGpuSweep();
 
         if (verifyCpuCaps)
             return RunVerifyCpuCaps();
@@ -234,6 +282,9 @@ internal static class Program
 
         if (checkStaleGpuLock)
             return RunCheckStaleGpuLock();
+
+        if (probeGpuBoost)
+            return RunProbeGpuBoost();
 
         if (diff)
             return RunDiffWatcher(intervalMs ?? 500, logPath, noNvml);
@@ -486,7 +537,7 @@ internal static class Program
         CpuClockTelemetry clocks = clockReader.ReadSnapshot();
         HwinfoTelemetry hwinfo = hwinfoReader.ReadSnapshot();
         CompanionAppsStatus apps = companionDetector.GetSnapshot(nowUtc);
-        var (state, msg) = guard.Evaluate(ec, gpu);
+        var (state, msg) = guard.Evaluate(ec, gpu, hwinfo);
 
         return new TelemetrySnapshot
         {
@@ -519,7 +570,8 @@ internal static class Program
             Console.WriteLine($"  CPU / GPU  : {s.Ec.CpuTempC} C / {gpuText}");
             Console.WriteLine($"  Fans       : Fan1={s.Ec.Fan1Rpm} RPM (duty {s.Ec.CpuFanDutyRaw}/229, {s.Ec.CpuFanDutyPct}%), Fan2={s.Ec.Fan2Rpm} RPM (duty {s.Ec.GpuFanDutyRaw}/229, {s.Ec.GpuFanDutyPct}%)");
             Console.WriteLine($"  Fan Mode   : {s.Ec.InferredFanMode} (Auto={s.Ec.AutoFanStatus}, Fixed={s.Ec.FixedFanStatus}, Step={s.Ec.StepFanStatus}, NvThermalTarget={s.Ec.NvThermalTarget}, FixedSpd={s.Ec.FixedFanSpeed})");
-            Console.WriteLine($"  GPU Flags  : DynBoost={s.Ec.DynamicBoostStatus}, AIBoost={s.Ec.AiBoostStatus}");
+            int? pegOrSg = wmi.ReadPegOrSg();
+            Console.WriteLine($"  GPU Flags  : DynBoost={s.Ec.DynamicBoostStatus}, AIBoost={s.Ec.AiBoostStatus}, PEGorSG={pegOrSg?.ToString() ?? "--"}");
             string chargeMode = GigabyteWmiWriter.FormatChargeMode(s.Ec.ChargePolicy, s.Ec.ChargeStop);
             Console.WriteLine($"  Battery    : {chargeMode} | RSOC={s.Ec.BatteryRsoc}%, ChargeStop={s.Ec.ChargeStop}%, Policy={s.Ec.ChargePolicy}, Health={s.Ec.BatteryHealth}");
 
@@ -637,7 +689,7 @@ internal static class Program
             CpuClockTelemetry clocks = clockReader.ReadSnapshot();
             HwinfoTelemetry hwinfo = hwinfoReader.ReadSnapshot();
             CompanionAppsStatus apps = companionDetector.GetSnapshot(nowUtc);
-            var (gState, gMsg) = guard.Evaluate(ec, gpu);
+            var (gState, gMsg) = guard.Evaluate(ec, gpu, hwinfo);
             GovernorEvaluation eval = gov.Evaluate(nowUtc, ec, gpu, power.OnAcPower, hwinfo);
 
             string? markNow;
@@ -750,6 +802,7 @@ internal static class Program
             ParentPid = pid,
             CreatedUtc = DateTime.UtcNow,
             CleanExit = false,
+            FixedFanOverrideOwned = true,
             BaselineFixedFanStatus = baseline.FixedFanStatus ?? 0,
             BaselineAutoFanStatus = baseline.AutoFanStatus ?? 0,
             BaselineStepFanStatus = baseline.StepFanStatus ?? 0,
@@ -831,6 +884,987 @@ internal static class Program
         EcTelemetry after = reader.ReadSnapshot();
         Console.WriteLine($"After +3s : FixedFan={after.FixedFanStatus}, CpuDuty={after.CpuFanDutyRaw}, GpuDuty={after.GpuFanDutyRaw}, RPM={after.Fan1Rpm}/{after.Fan2Rpm}");
         return (relRes.Success && relRes.Verified) ? 0 : 1;
+    }
+
+    private static int RunTestEcWatchdog(string? target)
+    {
+        string normalized = (target ?? string.Empty).Trim().ToLowerInvariant();
+        if (normalized is not ("nvthermal" or "autofan" or "stepfan" or "dynamicboost" or "aiboost"))
+        {
+            Console.Error.WriteLine("Invalid or missing --target. Specify one of: nvthermal, autofan, stepfan, dynamicboost, aiboost.");
+            return 2;
+        }
+
+        if (!IsAdministrator())
+        {
+            Console.Error.WriteLine("Access denied -- run --test-ec-watchdog from an Administrator PowerShell.");
+            return 1;
+        }
+
+        var companionDetector = new CompanionProcessDetector();
+        CompanionAppsStatus apps = companionDetector.GetSnapshot(DateTime.UtcNow);
+        if (apps.GccRunning)
+        {
+            Console.Error.WriteLine("Refusing to run --test-ec-watchdog while GCC is running. Close GCC first.");
+            return 1;
+        }
+
+        string? watchdogExe = ResolveWatchdogExePath();
+        if (watchdogExe == null)
+        {
+            Console.Error.WriteLine("Could not locate aorus-watchdog.exe. Build the solution first.");
+            return 1;
+        }
+
+        using var reader = new GigabyteWmiReader();
+        using var writer = new GigabyteWmiWriter();
+        using var nvml = new NvmlReader();
+
+        EcTelemetry baseline = reader.ReadSnapshot();
+        if (!baseline.IsAvailable)
+        {
+            Console.Error.WriteLine($"Unable to read baseline EC state: {baseline.Error}");
+            return 1;
+        }
+
+        int? basePeg = reader.ReadPegOrSg();
+        GpuTelemetry baseGpu = nvml.ReadSnapshot();
+
+        if (baseline.FixedFanStatus == 1)
+        {
+            Console.Error.WriteLine("Refusing to run --test-ec-watchdog while FixedFanStatus=1 (already in Fixed/Turbo mode).");
+            return 1;
+        }
+
+        if ((baseline.CpuTempC.HasValue && baseline.CpuTempC.Value >= 70) ||
+            (baseline.GpuTempC.HasValue && baseline.GpuTempC.Value >= 65) ||
+            (baseGpu.TempC.HasValue && baseGpu.TempC.Value >= 65))
+        {
+            Console.Error.WriteLine($"Refusing to run --test-ec-watchdog because laptop is not idle (CPU={baseline.CpuTempC}C, GPU EC={baseline.GpuTempC}C, GPU NVML={baseGpu.TempC}C).");
+            return 1;
+        }
+
+        int baselineVal = normalized switch
+        {
+            "nvthermal" => baseline.NvThermalTarget ?? 0,
+            "autofan" => baseline.AutoFanStatus ?? 0,
+            "stepfan" => baseline.StepFanStatus ?? 0,
+            "dynamicboost" => baseline.DynamicBoostStatus ?? 0,
+            "aiboost" => baseline.AiBoostStatus ?? 0,
+            _ => 0
+        };
+        string setterMethodName = normalized switch
+        {
+            "nvthermal" => "SetNvThermalTarget",
+            "autofan" => "SetAutoFanStatus",
+            "stepfan" => "SetStepFanStatus",
+            "dynamicboost" => "SetDynamicBoostStatus",
+            "aiboost" => "SetAIBoostStatus",
+            _ => throw new InvalidOperationException($"Unsupported target: {normalized}")
+        };
+        byte targetGetterVal = baselineVal == 0 ? (byte)1 : (byte)0;
+        byte toggleSetterArg = GigabyteWmiWriter.ToSetterArg(setterMethodName, targetGetterVal);
+
+        string logsDir = Path.Combine(AppContext.BaseDirectory, "logs");
+        Directory.CreateDirectory(logsDir);
+        int pid = Environment.ProcessId;
+        string statePath = Path.Combine(logsDir, $"watchdog-state-{pid}.json");
+        string hbPath = Path.Combine(logsDir, $"watchdog-hb-{pid}.txt");
+        string wdLogPath = Path.Combine(logsDir, $"watchdog-ec-{normalized}-{DateTime.Now:yyyyMMdd-HHmmss}.log");
+
+        var state = new WatchdogState
+        {
+            ParentPid = pid,
+            ParentStartTimeUtc = Process.GetCurrentProcess().StartTime.ToUniversalTime(),
+            CreatedUtc = DateTime.UtcNow,
+            CleanExit = false,
+            BaselineFixedFanStatus = baseline.FixedFanStatus ?? 0,
+            BaselineAutoFanStatus = baseline.AutoFanStatus ?? 0,
+            BaselineStepFanStatus = baseline.StepFanStatus ?? 0,
+            BaselineNvThermalTarget = baseline.NvThermalTarget ?? 0,
+            BaselineDynamicBoostStatus = baseline.DynamicBoostStatus ?? 0,
+            BaselineAiBoostStatus = baseline.AiBoostStatus ?? 0,
+            NvThermalTargetOverrideOwned = normalized == "nvthermal",
+            AutoFanOverrideOwned = normalized == "autofan",
+            StepFanOverrideOwned = normalized == "stepfan",
+            DynamicBoostOverrideOwned = normalized == "dynamicboost",
+            AiBoostOverrideOwned = normalized == "aiboost"
+        };
+        WatchdogProtocol.SaveState(statePath, state);
+        WatchdogProtocol.TouchHeartbeat(hbPath, DateTime.UtcNow);
+
+        using Process? wdProc = Process.Start(new ProcessStartInfo(watchdogExe)
+        {
+            Arguments = $"--parent-pid {pid} --state \"{statePath}\" --heartbeat \"{hbPath}\" --timeout-ms 5000 --log \"{wdLogPath}\"",
+            UseShellExecute = false,
+            CreateNoWindow = true
+        });
+
+        if (wdProc == null)
+        {
+            WatchdogProtocol.CleanupWatchdogFiles(statePath, hbPath);
+            Console.Error.WriteLine("Failed to launch aorus-watchdog.exe.");
+            return 1;
+        }
+
+        Thread.Sleep(300);
+        if (wdProc.HasExited)
+        {
+            WatchdogProtocol.CleanupWatchdogFiles(statePath, hbPath);
+            Console.Error.WriteLine($"Watchdog exited prematurely (ExitCode={wdProc.ExitCode}) before EC write. See: {wdLogPath}");
+            return 1;
+        }
+
+        static string FormatSnap(string label, EcTelemetry ec, int? peg, GpuTelemetry gpu) =>
+            $"{label,-10}: Fix={ec.FixedFanStatus} Auto={ec.AutoFanStatus} Step={ec.StepFanStatus} NvTgt={ec.NvThermalTarget} Dyn={ec.DynamicBoostStatus} AI={ec.AiBoostStatus} PEGorSG={peg?.ToString() ?? "--"} Duty={ec.CpuFanDutyRaw}/{ec.GpuFanDutyRaw} RPM={ec.Fan1Rpm}/{ec.Fan2Rpm} GpuPL={gpu.EnforcedPowerLimitWatts?.ToString("F1") ?? "--"}W GpuPwr={gpu.PowerWatts?.ToString("F1") ?? "--"}W Temps={ec.CpuTempC}/{ec.GpuTempC ?? gpu.TempC}C";
+
+        EcFlagWriteResult WriteSetter(byte setterArg) => normalized switch
+        {
+            "nvthermal" => writer.SetNvThermalTarget(setterArg, reader),
+            "autofan" => writer.SetAutoFanStatus(setterArg != 0, reader),
+            "stepfan" => writer.SetStepFanStatus(setterArg != 0, reader),
+            "dynamicboost" => writer.SetDynamicBoostStatus(setterArg, reader),
+            "aiboost" => writer.SetAIBoostStatus(setterArg, reader),
+            _ => throw new InvalidOperationException($"Unsupported target: {normalized}")
+        };
+
+        EcFlagWriteResult RestoreBaselineGetter(byte baselineGetter) => normalized switch
+        {
+            "nvthermal" => writer.RestoreNvThermalTargetToBaseline(baselineGetter, reader),
+            "autofan" => writer.RestoreAutoFanToBaseline(baselineGetter, reader),
+            "stepfan" => writer.RestoreStepFanToBaseline(baselineGetter, reader),
+            "dynamicboost" => writer.RestoreDynamicBoostToBaseline(baselineGetter, reader),
+            "aiboost" => writer.RestoreAIBoostToBaseline(baselineGetter, reader),
+            _ => throw new InvalidOperationException($"Unsupported target: {normalized}")
+        };
+
+        int? ReadTargetGetter(EcTelemetry ec) => normalized switch
+        {
+            "nvthermal" => ec.NvThermalTarget,
+            "autofan" => ec.AutoFanStatus,
+            "stepfan" => ec.StepFanStatus,
+            "dynamicboost" => ec.DynamicBoostStatus,
+            "aiboost" => ec.AiBoostStatus,
+            _ => null
+        };
+
+        Console.WriteLine($"Target    : {normalized} (getter {baselineVal} -> {targetGetterVal}, setterArg={toggleSetterArg}, inverted={GigabyteWmiWriter.IsGetterInverted(setterMethodName)})");
+        Console.WriteLine(FormatSnap("Baseline", baseline, basePeg, baseGpu));
+        Console.WriteLine($"Watchdog  : Started PID={wdProc.Id} ({watchdogExe})");
+        Console.WriteLine($"ParentPID : {pid}  <-- Force-kill with: Stop-Process -Id {pid} -Force");
+        Console.WriteLine($"WD Log    : {wdLogPath}");
+
+        EcFlagWriteResult setRes = WriteSetter(toggleSetterArg);
+        EcTelemetry afterWrite = reader.ReadSnapshot();
+        int? settledGetter = ReadTargetGetter(afterWrite);
+        if (settledGetter == baselineVal)
+        {
+            // Re-read over 3 s before concluding the write had no effect; do NOT write again!
+            for (int r = 1; r <= 3; r++)
+            {
+                Thread.Sleep(1000);
+                afterWrite = reader.ReadSnapshot();
+                settledGetter = ReadTargetGetter(afterWrite);
+                if (settledGetter != baselineVal) break;
+            }
+        }
+        int? afterPeg = reader.ReadPegOrSg();
+        GpuTelemetry afterGpu = nvml.ReadSnapshot();
+        Console.WriteLine($"WriteRes  : Success={setRes.Success} Verified={setRes.Verified} Msg={setRes.Message}");
+        Console.WriteLine(FormatSnap("AfterWrite", afterWrite, afterPeg, afterGpu));
+
+        if (!setRes.Success || settledGetter != targetGetterVal)
+        {
+            if (settledGetter == baselineVal)
+            {
+                Console.Error.WriteLine($"NO_CHANGE: {normalized} getter stayed at baseline ({baselineVal}) after 3s re-read; NOT writing again and halting.");
+            }
+            else
+            {
+                Console.Error.WriteLine($"UNEXPECTED: {normalized} getter={settledGetter?.ToString() ?? "null"} (expected {targetGetterVal}) -- restoring baseline via getter-source-of-truth and stopping.");
+                EcFlagWriteResult restoreRes = RestoreBaselineGetter((byte)Math.Clamp(baselineVal, 0, 1));
+                Console.WriteLine($"Restore   : Success={restoreRes.Success} Verified={restoreRes.Verified} Msg={restoreRes.Message}");
+            }
+            WatchdogProtocol.SaveState(statePath, state with { CleanExit = true });
+            return 1;
+        }
+
+        using var cts = new CancellationTokenSource();
+        Console.CancelKeyPress += (_, e) =>
+        {
+            e.Cancel = true;
+            cts.Cancel();
+        };
+
+        Console.WriteLine("Heartbeat running (500ms). Press Ctrl+C for clean restore, or force-kill this PID to test watchdog.");
+        int tick = 0;
+        while (!cts.Token.IsCancellationRequested)
+        {
+            if (wdProc.HasExited)
+            {
+                Console.Error.WriteLine($"ALERT: Watchdog exited unexpectedly (ExitCode={wdProc.ExitCode})! Restoring {normalized} immediately. See: {wdLogPath}");
+                EcFlagWriteResult emergencyRel = RestoreBaselineGetter((byte)Math.Clamp(baselineVal, 0, 1));
+                Console.WriteLine($"Emergency : Success={emergencyRel.Success} Verified={emergencyRel.Verified} Msg={emergencyRel.Message}");
+                WatchdogProtocol.SaveState(statePath, state with { CleanExit = true });
+                return 1;
+            }
+
+            WatchdogProtocol.TouchHeartbeat(hbPath, DateTime.UtcNow);
+            if (tick % 4 == 0)
+            {
+                EcTelemetry snap = reader.ReadSnapshot();
+                Console.WriteLine($"  [{DateTime.Now:HH:mm:ss}] {FormatSnap("Live", snap, reader.ReadPegOrSg(), nvml.ReadSnapshot())}");
+            }
+            tick++;
+            try { Task.Delay(500, cts.Token).GetAwaiter().GetResult(); }
+            catch (OperationCanceledException) { break; }
+        }
+
+        Console.WriteLine($"Ctrl+C received -- restoring {normalized} back to {baselineVal}...");
+        EcFlagWriteResult relRes = RestoreBaselineGetter((byte)Math.Clamp(baselineVal, 0, 1));
+        Console.WriteLine($"Restore   : Success={relRes.Success} Verified={relRes.Verified} Msg={relRes.Message}");
+        WatchdogProtocol.SaveState(statePath, state with { CleanExit = true });
+        Thread.Sleep(3000);
+        Console.WriteLine(FormatSnap("After +3s", reader.ReadSnapshot(), reader.ReadPegOrSg(), nvml.ReadSnapshot()));
+        return (relRes.Success && relRes.Verified) ? 0 : 1;
+    }
+
+    private static int RunProbeWmiCoupling()
+    {
+        if (!IsAdministrator())
+        {
+            Console.Error.WriteLine("Access denied -- run --probe-wmi-coupling from an Administrator PowerShell.");
+            return 1;
+        }
+
+        var companionDetector = new CompanionProcessDetector();
+        if (companionDetector.GetSnapshot(DateTime.UtcNow).GccRunning)
+        {
+            Console.Error.WriteLine("Refusing to run --probe-wmi-coupling while GCC is running. Close GCC first.");
+            return 1;
+        }
+
+        string? watchdogExe = ResolveWatchdogExePath();
+        if (watchdogExe == null)
+        {
+            Console.Error.WriteLine("Could not locate aorus-watchdog.exe. Build the solution first.");
+            return 1;
+        }
+
+        using var reader = new GigabyteWmiReader();
+        using var writer = new GigabyteWmiWriter();
+        using var nvml = new NvmlReader();
+
+        EcTelemetry baseline = reader.ReadSnapshot();
+        if (!baseline.IsAvailable)
+        {
+            Console.Error.WriteLine($"Unable to read baseline EC state: {baseline.Error}");
+            return 1;
+        }
+
+        GpuTelemetry baseGpu = nvml.ReadSnapshot();
+        if (baseline.FixedFanStatus == 1)
+        {
+            Console.Error.WriteLine("Refusing to run --probe-wmi-coupling while FixedFanStatus=1 (already in Fixed/Turbo mode).");
+            return 1;
+        }
+
+        if ((baseline.CpuTempC.HasValue && baseline.CpuTempC.Value >= 70) ||
+            (baseline.GpuTempC.HasValue && baseline.GpuTempC.Value >= 65) ||
+            (baseGpu.TempC.HasValue && baseGpu.TempC.Value >= 65))
+        {
+            Console.Error.WriteLine($"Refusing to run --probe-wmi-coupling because laptop is not idle (CPU={baseline.CpuTempC}C, GPU EC={baseline.GpuTempC}C, GPU NVML={baseGpu.TempC}C).");
+            return 1;
+        }
+
+        if (baseline.DynamicBoostStatus != 0 || (baseGpu.EnforcedPowerLimitWatts.HasValue && baseGpu.EnforcedPowerLimitWatts.Value < 100.0))
+        {
+            Console.Error.WriteLine($"Refusing to run --probe-wmi-coupling because Dynamic Boost is not at baseline (DynBoost={baseline.DynamicBoostStatus}, GpuPL={baseGpu.EnforcedPowerLimitWatts?.ToString("F2") ?? "--"}W). Run --restore-dynamic-boost first.");
+            return 1;
+        }
+
+        string logsDir = Path.Combine(AppContext.BaseDirectory, "logs");
+        Directory.CreateDirectory(logsDir);
+        int pid = Environment.ProcessId;
+        string statePath = Path.Combine(logsDir, $"watchdog-state-{pid}.json");
+        string hbPath = Path.Combine(logsDir, $"watchdog-hb-{pid}.txt");
+        string wdLogPath = Path.Combine(logsDir, $"watchdog-probe-{DateTime.Now:yyyyMMdd-HHmmss}.log");
+        string probeLogPath = Path.Combine(logsDir, $"wmi-coupling-probe-{DateTime.Now:yyyyMMdd-HHmmss}.log");
+
+        using var probeFs = new FileStream(probeLogPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite);
+        using var probeLog = new StreamWriter(probeFs, new UTF8Encoding(false)) { AutoFlush = true };
+
+        void Log(string msg)
+        {
+            string line = $"[{DateTime.Now:HH:mm:ss.fff}] {msg}";
+            Console.WriteLine(line);
+            probeLog.WriteLine(line);
+        }
+
+        int baseFixed = baseline.FixedFanStatus ?? 0;
+        int baseAuto = baseline.AutoFanStatus ?? 0;
+        int baseStep = baseline.StepFanStatus ?? 0;
+        int baseNvTgt = baseline.NvThermalTarget ?? 0;
+
+        WatchdogState curState = new()
+        {
+            ParentPid = pid,
+            ParentStartTimeUtc = Process.GetCurrentProcess().StartTime.ToUniversalTime(),
+            CreatedUtc = DateTime.UtcNow,
+            CleanExit = false,
+            BaselineFixedFanStatus = baseFixed,
+            BaselineAutoFanStatus = baseAuto,
+            BaselineStepFanStatus = baseStep,
+            BaselineNvThermalTarget = baseNvTgt,
+            BaselineDynamicBoostStatus = baseline.DynamicBoostStatus ?? 0,
+            BaselineAiBoostStatus = baseline.AiBoostStatus ?? 0
+        };
+
+        void SaveOwnership(bool fixedOwned, bool autoOwned, bool stepOwned)
+        {
+            curState = curState with
+            {
+                FixedFanOverrideOwned = fixedOwned,
+                AutoFanOverrideOwned = autoOwned,
+                StepFanOverrideOwned = stepOwned
+            };
+            WatchdogProtocol.SaveState(statePath, curState);
+        }
+
+        EcTelemetry LogSnap(string label)
+        {
+            EcTelemetry ec = reader.ReadSnapshot();
+            int? peg = reader.ReadPegOrSg();
+            GpuTelemetry gpu = nvml.ReadSnapshot();
+            string pState = gpu.PState.HasValue ? $"P{gpu.PState.Value}" : "--";
+            Log($"{label,-18}: Fix={ec.FixedFanStatus} Auto={ec.AutoFanStatus} Step={ec.StepFanStatus} NvTgt={ec.NvThermalTarget} Dyn={ec.DynamicBoostStatus} AI={ec.AiBoostStatus} PEGorSG={peg?.ToString() ?? "--"} Duty={ec.CpuFanDutyRaw}/{ec.GpuFanDutyRaw} RPM={ec.Fan1Rpm}/{ec.Fan2Rpm} GpuPL={gpu.EnforcedPowerLimitWatts?.ToString("F2") ?? "--"}W GpuPwr={gpu.PowerWatts?.ToString("F1") ?? "--"}W {pState} Temps={ec.CpuTempC}/{ec.GpuTempC ?? gpu.TempC}C");
+            return ec;
+        }
+
+        bool FlagsMatchBaseline(EcTelemetry ec) =>
+            ec.FixedFanStatus == baseFixed &&
+            ec.AutoFanStatus == baseAuto &&
+            ec.StepFanStatus == baseStep &&
+            ec.NvThermalTarget == baseNvTgt;
+
+        WatchdogProtocol.SaveState(statePath, curState);
+        WatchdogProtocol.TouchHeartbeat(hbPath, DateTime.UtcNow);
+
+        using Process? wdProc = Process.Start(new ProcessStartInfo(watchdogExe)
+        {
+            Arguments = $"--parent-pid {pid} --state \"{statePath}\" --heartbeat \"{hbPath}\" --timeout-ms 5000 --log \"{wdLogPath}\"",
+            UseShellExecute = false,
+            CreateNoWindow = true
+        });
+
+        if (wdProc == null)
+        {
+            WatchdogProtocol.CleanupWatchdogFiles(statePath, hbPath);
+            Log("ERROR: Failed to launch aorus-watchdog.exe.");
+            return 1;
+        }
+
+        Thread.Sleep(300);
+        if (wdProc.HasExited)
+        {
+            WatchdogProtocol.CleanupWatchdogFiles(statePath, hbPath);
+            Log($"ERROR: Watchdog exited prematurely (ExitCode={wdProc.ExitCode}). See: {wdLogPath}");
+            return 1;
+        }
+
+        using var hbTimer = new System.Threading.Timer(_ =>
+        {
+            try { WatchdogProtocol.TouchHeartbeat(hbPath, DateTime.UtcNow); } catch { /* ignore */ }
+        }, null, 0, 500);
+
+        bool completedCleanly = false;
+        try
+        {
+            Log("=== STAGE 6a-live WMI COUPLING PROBE START (Verified Setters Only; Zero SetFanModeNotify) ===");
+            Log($"Watchdog PID={wdProc.Id} | WD Log={wdLogPath} | Probe Log={probeLogPath}");
+            LogSnap("Baseline");
+
+            // Probe 1: AutoFan=1 15s GPU ceiling settle + Fixed 1->0 interaction
+            Log("--- Probe 1: AutoFan=1 (15s GpuPL settle) + Fixed 1->0 coupling ---");
+            SaveOwnership(fixedOwned: false, autoOwned: true, stepOwned: false);
+            EcFlagWriteResult autoOn = writer.SetAutoFanStatus(true, reader);
+            Log($"SetAutoFanStatus(1): Success={autoOn.Success} Verified={autoOn.Verified} Msg={autoOn.Message}");
+            if (!autoOn.Success || !autoOn.Verified)
+                throw new InvalidOperationException($"Unexpected EC result on SetAutoFanStatus(1): {autoOn.Message}");
+
+            int[] settleMarks = [1, 3, 6, 10, 15];
+            int elapsed = 0;
+            foreach (int mark in settleMarks)
+            {
+                Thread.Sleep((mark - elapsed) * 1000);
+                elapsed = mark;
+                LogSnap($"Auto1 +{mark}s");
+            }
+
+            SaveOwnership(fixedOwned: true, autoOwned: true, stepOwned: false);
+            FanWriteResult fixOnAuto = writer.SetFixedFans(180, reader);
+            Log($"SetFixedFans(180) on Auto=1: Success={fixOnAuto.Success} Verified={fixOnAuto.Verified} Msg={fixOnAuto.Message}");
+            if (!fixOnAuto.Success || !fixOnAuto.Verified)
+                throw new InvalidOperationException($"Unexpected EC result on SetFixedFans(180) with Auto=1: {fixOnAuto.Message}");
+            Thread.Sleep(2000);
+            LogSnap("Auto1+Fix1 +2s");
+
+            FanWriteResult relOnAuto = writer.ReleaseFixedFans(reader);
+            Log($"ReleaseFixedFans() on Auto=1: Success={relOnAuto.Success} Verified={relOnAuto.Verified} Msg={relOnAuto.Message}");
+            Thread.Sleep(2000);
+            LogSnap("Auto1+Fix0 +2s");
+
+            EcFlagWriteResult autoRestore = writer.SetAutoFanStatus(baseAuto != 0, reader);
+            Log($"Restore AutoFan({baseAuto}): Success={autoRestore.Success} Verified={autoRestore.Verified} Msg={autoRestore.Message}");
+            Thread.Sleep(3000);
+            EcTelemetry afterP1 = LogSnap("After Probe 1");
+            if (!FlagsMatchBaseline(afterP1))
+                throw new InvalidOperationException("Baseline flags did not match after Probe 1.");
+            SaveOwnership(fixedOwned: false, autoOwned: false, stepOwned: false);
+
+            // Probe 2: StepFan=1 + Fixed 1->0 interaction
+            Log("--- Probe 2: StepFan=1 + Fixed 1->0 coupling ---");
+            SaveOwnership(fixedOwned: false, autoOwned: false, stepOwned: true);
+            EcFlagWriteResult stepOn = writer.SetStepFanStatus(true, reader);
+            Log($"SetStepFanStatus(1): Success={stepOn.Success} Verified={stepOn.Verified} Msg={stepOn.Message}");
+            if (!stepOn.Success || !stepOn.Verified)
+                throw new InvalidOperationException($"Unexpected EC result on SetStepFanStatus(1): {stepOn.Message}");
+            Thread.Sleep(1000);
+            LogSnap("Step1 +1s");
+            Thread.Sleep(3000);
+            LogSnap("Step1 +4s");
+
+            SaveOwnership(fixedOwned: true, autoOwned: false, stepOwned: true);
+            FanWriteResult fixOnStep = writer.SetFixedFans(180, reader);
+            Log($"SetFixedFans(180) on Step=1: Success={fixOnStep.Success} Verified={fixOnStep.Verified} Msg={fixOnStep.Message}");
+            if (!fixOnStep.Success || !fixOnStep.Verified)
+                throw new InvalidOperationException($"Unexpected EC result on SetFixedFans(180) with Step=1: {fixOnStep.Message}");
+            Thread.Sleep(2000);
+            LogSnap("Step1+Fix1 +2s");
+
+            FanWriteResult relOnStep = writer.ReleaseFixedFans(reader);
+            Log($"ReleaseFixedFans() on Step=1: Success={relOnStep.Success} Verified={relOnStep.Verified} Msg={relOnStep.Message}");
+            Thread.Sleep(2000);
+            LogSnap("Step1+Fix0 +2s");
+
+            EcFlagWriteResult stepRestore = writer.SetStepFanStatus(baseStep != 0, reader);
+            Log($"Restore StepFan({baseStep}): Success={stepRestore.Success} Verified={stepRestore.Verified} Msg={stepRestore.Message}");
+            Thread.Sleep(3000);
+            EcTelemetry afterP2 = LogSnap("After Probe 2");
+            if (!FlagsMatchBaseline(afterP2))
+                throw new InvalidOperationException("Baseline flags did not match after Probe 2.");
+            SaveOwnership(fixedOwned: false, autoOwned: false, stepOwned: false);
+
+            // Probe 3: Fixed=1 + Step=1 (Turbo flag combo without SetFanModeNotify, 6s GPU ceiling check)
+            Log("--- Probe 3: Fixed=1 + Step=1 (Turbo combo without SetFanModeNotify, 6s GpuPL check) ---");
+            SaveOwnership(fixedOwned: true, autoOwned: false, stepOwned: true);
+            EcFlagWriteResult stepTurbo = writer.SetStepFanStatus(true, reader);
+            Log($"SetStepFanStatus(1): Success={stepTurbo.Success} Verified={stepTurbo.Verified} Msg={stepTurbo.Message}");
+            if (!stepTurbo.Success || !stepTurbo.Verified)
+                throw new InvalidOperationException($"Unexpected EC result on SetStepFanStatus(1) in Probe 3: {stepTurbo.Message}");
+            FanWriteResult fixTurbo = writer.SetFixedFans(180, reader);
+            Log($"SetFixedFans(180): Success={fixTurbo.Success} Verified={fixTurbo.Verified} Msg={fixTurbo.Message}");
+            if (!fixTurbo.Success || !fixTurbo.Verified)
+                throw new InvalidOperationException($"Unexpected EC result on SetFixedFans(180) in Probe 3: {fixTurbo.Message}");
+
+            int[] turboMarks = [1, 3, 6];
+            elapsed = 0;
+            foreach (int mark in turboMarks)
+            {
+                Thread.Sleep((mark - elapsed) * 1000);
+                elapsed = mark;
+                LogSnap($"Fix1+Step1 +{mark}s");
+            }
+
+            FanWriteResult relTurbo = writer.ReleaseFixedFans(reader);
+            Log($"ReleaseFixedFans(): Success={relTurbo.Success} Verified={relTurbo.Verified} Msg={relTurbo.Message}");
+            EcFlagWriteResult stepTurboRestore = writer.SetStepFanStatus(baseStep != 0, reader);
+            Log($"Restore StepFan({baseStep}): Success={stepTurboRestore.Success} Verified={stepTurboRestore.Verified} Msg={stepTurboRestore.Message}");
+            Thread.Sleep(3000);
+            EcTelemetry afterP3 = LogSnap("After Probe 3");
+            if (!FlagsMatchBaseline(afterP3))
+                throw new InvalidOperationException("Baseline flags did not match after Probe 3.");
+            SaveOwnership(fixedOwned: false, autoOwned: false, stepOwned: false);
+
+            Log("=== STAGE 6a-live WMI COUPLING PROBE COMPLETE (BASELINE RESTORED) ===");
+            completedCleanly = true;
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Log($"ABORT: {ex.Message}");
+            HardwareFailsafeRestorer.Restore(curState, statePath, new LiveFailsafeHardwareOps(reader, writer), msg => Log($"[FAILSAFE] {msg}"));
+            LogSnap("After Failsafe");
+            return 1;
+        }
+        finally
+        {
+            hbTimer.Change(Timeout.Infinite, Timeout.Infinite);
+            WatchdogProtocol.SaveState(statePath, curState with { CleanExit = true });
+            try
+            {
+                if (!wdProc.HasExited)
+                    wdProc.WaitForExit(2000);
+            }
+            catch { /* ignore */ }
+            WatchdogProtocol.CleanupWatchdogFiles(statePath, hbPath);
+            Log($"Probe finished (Clean={completedCleanly}). Log: {probeLogPath}");
+        }
+    }
+
+    private static int RunRestoreDynamicBoost()
+    {
+        if (!IsAdministrator())
+        {
+            Console.Error.WriteLine("Access denied -- run --restore-dynamic-boost from an Administrator PowerShell.");
+            return 1;
+        }
+
+        var companionDetector = new CompanionProcessDetector();
+        if (companionDetector.GetSnapshot(DateTime.UtcNow).GccRunning)
+        {
+            Console.Error.WriteLine("Refusing to run --restore-dynamic-boost while GCC is running. Close GCC first.");
+            return 1;
+        }
+
+        using var reader = new GigabyteWmiReader();
+        using var writer = new GigabyteWmiWriter();
+        using var nvml = new NvmlReader();
+
+        EcTelemetry before = reader.ReadSnapshot();
+        GpuTelemetry beforeGpu = nvml.ReadSnapshot();
+        if (!before.IsAvailable)
+        {
+            Console.Error.WriteLine($"Unable to read EC state: {before.Error}");
+            return 1;
+        }
+
+        if ((before.CpuTempC.HasValue && before.CpuTempC.Value >= 70) ||
+            (before.GpuTempC.HasValue && before.GpuTempC.Value >= 65) ||
+            (beforeGpu.TempC.HasValue && beforeGpu.TempC.Value >= 65))
+        {
+            Console.Error.WriteLine($"Refusing to run --restore-dynamic-boost because laptop is not idle (CPU={before.CpuTempC}C, GPU={before.GpuTempC ?? beforeGpu.TempC}C).");
+            return 1;
+        }
+
+        Console.WriteLine($"Before    : Dyn={before.DynamicBoostStatus} AI={before.AiBoostStatus} Fix={before.FixedFanStatus} Auto={before.AutoFanStatus} Step={before.StepFanStatus} NvTgt={before.NvThermalTarget} PEGorSG={reader.ReadPegOrSg()?.ToString() ?? "--"} GpuPL={beforeGpu.EnforcedPowerLimitWatts?.ToString("F2") ?? "--"}W Temps={before.CpuTempC}/{before.GpuTempC ?? beforeGpu.TempC}C");
+        if (before.DynamicBoostStatus == 0 && (!beforeGpu.EnforcedPowerLimitWatts.HasValue || beforeGpu.EnforcedPowerLimitWatts.Value >= 100.0))
+        {
+            Console.WriteLine("Already at baseline (DynBoost=0, GpuPL >= 100 W). No write issued.");
+            return 0;
+        }
+
+        // Observed inverted polarity: SetDynamicBoostStatus(1) -> GetDynamicBoostStatus()==0 (ON, ~110-115W)
+        EcFlagWriteResult writeRes = writer.SetDynamicBoostStatus(1, reader);
+        Console.WriteLine($"Write     : Success={writeRes.Success} Verified={writeRes.Verified} Msg={writeRes.Message}");
+
+        Thread.Sleep(1000);
+        EcTelemetry snap1 = reader.ReadSnapshot();
+        GpuTelemetry gpu1 = nvml.ReadSnapshot();
+        Console.WriteLine($"After +1s : Dyn={snap1.DynamicBoostStatus} GpuPL={gpu1.EnforcedPowerLimitWatts?.ToString("F2") ?? "--"}W GpuPwr={gpu1.PowerWatts?.ToString("F1") ?? "--"}W");
+
+        Thread.Sleep(2000);
+        EcTelemetry snap3 = reader.ReadSnapshot();
+        GpuTelemetry gpu3 = nvml.ReadSnapshot();
+        Console.WriteLine($"After +3s : Dyn={snap3.DynamicBoostStatus} GpuPL={gpu3.EnforcedPowerLimitWatts?.ToString("F2") ?? "--"}W GpuPwr={gpu3.PowerWatts?.ToString("F1") ?? "--"}W Fix={snap3.FixedFanStatus} Auto={snap3.AutoFanStatus} Step={snap3.StepFanStatus} NvTgt={snap3.NvThermalTarget} AI={snap3.AiBoostStatus}");
+
+        bool ok = snap3.DynamicBoostStatus == 0 && gpu3.EnforcedPowerLimitWatts.HasValue && gpu3.EnforcedPowerLimitWatts.Value >= 100.0;
+        Console.WriteLine($"Result    : {(ok ? "PASS -- Dynamic Boost restored to baseline (Dyn=0, GpuPL >= 100 W)" : "FAIL -- baseline not confirmed by getters")}");
+        return ok ? 0 : 1;
+    }
+
+    private static int RunGpuSweep()
+    {
+        if (!IsAdministrator())
+        {
+            Console.Error.WriteLine("Access denied -- run --gpu-sweep from an Administrator PowerShell.");
+            return 1;
+        }
+
+        var companionDetector = new CompanionProcessDetector();
+        CompanionAppsStatus apps = companionDetector.GetSnapshot(DateTime.UtcNow);
+        if (apps.GccRunning || apps.AfterburnerRunning)
+        {
+            Console.Error.WriteLine($"Refusing to run --gpu-sweep while GCC ({apps.GccRunning}) or MSI Afterburner ({apps.AfterburnerRunning}) is running. Close both first.");
+            return 1;
+        }
+
+        string? watchdogExe = ResolveWatchdogExePath();
+        if (watchdogExe == null)
+        {
+            Console.Error.WriteLine("Could not locate aorus-watchdog.exe. Build the solution first.");
+            return 1;
+        }
+
+        using var reader = new GigabyteWmiReader();
+        using var writer = new GigabyteWmiWriter();
+        using var nvml = new NvmlReader();
+        var powerReader = new WindowsPowerReader();
+        using var clockReader = new PassiveCoreClockReader();
+        using var hwinfoReader = new HwinfoSharedMemoryReader();
+
+        EcTelemetry baseline = reader.ReadSnapshot();
+        GpuTelemetry baseGpu = nvml.ReadSnapshot();
+        PowerPlanTelemetry basePower = powerReader.ReadSnapshot();
+        HwinfoTelemetry baseHw = hwinfoReader.ReadSnapshot();
+
+        if (!baseline.IsAvailable)
+        {
+            Console.Error.WriteLine($"Unable to read baseline EC state: {baseline.Error}");
+            return 1;
+        }
+        if (basePower.OnAcPower != true)
+        {
+            Console.Error.WriteLine("Refusing to run --gpu-sweep off AC power. Plug in the 230 W adapter first.");
+            return 1;
+        }
+        if (baseline.FixedFanStatus != 0)
+        {
+            Console.Error.WriteLine($"Refusing to run --gpu-sweep while FixedFanStatus={baseline.FixedFanStatus} (expected 0 / Normal baseline).");
+            return 1;
+        }
+        if (baseline.DynamicBoostStatus != 0)
+        {
+            Console.Error.WriteLine($"Refusing to run --gpu-sweep because Dynamic Boost is not at baseline (DynBoost={baseline.DynamicBoostStatus}, GpuPL={baseGpu.EnforcedPowerLimitWatts?.ToString("F2") ?? "--"}W). Run --restore-dynamic-boost first.");
+            return 1;
+        }
+        if ((baseline.CpuTempC.HasValue && baseline.CpuTempC.Value >= 70) ||
+            (baseline.GpuTempC.HasValue && baseline.GpuTempC.Value >= 65) ||
+            (baseGpu.TempC.HasValue && baseGpu.TempC.Value >= 65))
+        {
+            Console.Error.WriteLine($"Refusing to run --gpu-sweep because laptop is not idle (CPU={baseline.CpuTempC}C, GPU EC={baseline.GpuTempC}C, GPU NVML={baseGpu.TempC}C).");
+            return 1;
+        }
+        if (!baseHw.IsAvailable)
+        {
+            Console.WriteLine("WARNING: HWiNFO64 Shared Memory is not running -- GPU Hotspot and CPU Package Power will not be logged.");
+        }
+
+        string sweepDir = Path.Combine(AppContext.BaseDirectory, "logs", $"gpu-sweep-{DateTime.Now:yyyyMMdd-HHmmss}");
+        Directory.CreateDirectory(sweepDir);
+        int pid = Environment.ProcessId;
+        string statePath = Path.Combine(sweepDir, $"watchdog-state-{pid}.json");
+        string hbPath = Path.Combine(sweepDir, $"watchdog-hb-{pid}.txt");
+        string markerPath = Path.Combine(sweepDir, "gpu-clock-lock.marker");
+        string wdLogPath = Path.Combine(sweepDir, $"watchdog-sweep-{DateTime.Now:yyyyMMdd-HHmmss}.log");
+        string sessionLogPath = Path.Combine(sweepDir, "sweep-session.log");
+
+        using var logFs = new FileStream(sessionLogPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite);
+        using var sessionLog = new StreamWriter(logFs, new UTF8Encoding(false)) { AutoFlush = true };
+        void Log(string msg)
+        {
+            string line = $"[{DateTime.Now:HH:mm:ss.fff}] {msg}";
+            Console.WriteLine(line);
+            sessionLog.WriteLine(line);
+        }
+
+        WatchdogState curState = new()
+        {
+            ParentPid = pid,
+            ParentStartTimeUtc = Process.GetCurrentProcess().StartTime.ToUniversalTime(),
+            CreatedUtc = DateTime.UtcNow,
+            CleanExit = false,
+            BaselineFixedFanStatus = baseline.FixedFanStatus ?? 0,
+            BaselineAutoFanStatus = baseline.AutoFanStatus ?? 0,
+            BaselineStepFanStatus = baseline.StepFanStatus ?? 0,
+            BaselineNvThermalTarget = baseline.NvThermalTarget ?? 0,
+            BaselineDynamicBoostStatus = baseline.DynamicBoostStatus ?? 0,
+            BaselineAiBoostStatus = baseline.AiBoostStatus ?? 0
+        };
+
+        void SaveOwnership(bool fixedOwned, bool dynOwned, bool gpuLocked)
+        {
+            curState = curState with
+            {
+                FixedFanOverrideOwned = fixedOwned,
+                DynamicBoostOverrideOwned = dynOwned,
+                GpuClocksLocked = gpuLocked
+            };
+            WatchdogProtocol.SaveState(statePath, curState);
+        }
+
+        WatchdogProtocol.SaveState(statePath, curState);
+        WatchdogProtocol.TouchHeartbeat(hbPath, DateTime.UtcNow);
+
+        using Process? wdProc = Process.Start(new ProcessStartInfo(watchdogExe)
+        {
+            Arguments = $"--parent-pid {pid} --state \"{statePath}\" --heartbeat \"{hbPath}\" --timeout-ms 5000 --log \"{wdLogPath}\"",
+            UseShellExecute = false,
+            CreateNoWindow = true
+        });
+        if (wdProc == null)
+        {
+            WatchdogProtocol.CleanupWatchdogFiles(statePath, hbPath);
+            Log("ERROR: Failed to launch aorus-watchdog.exe.");
+            return 1;
+        }
+        Thread.Sleep(300);
+        if (wdProc.HasExited)
+        {
+            WatchdogProtocol.CleanupWatchdogFiles(statePath, hbPath);
+            Log($"ERROR: Watchdog exited prematurely (ExitCode={wdProc.ExitCode}). See: {wdLogPath}");
+            return 1;
+        }
+
+        using var hbTimer = new System.Threading.Timer(_ =>
+        {
+            try { WatchdogProtocol.TouchHeartbeat(hbPath, DateTime.UtcNow); } catch { /* ignore */ }
+        }, null, 0, 500);
+
+        static double? ParseOptionalDouble(string? raw) =>
+            double.TryParse((raw ?? "").Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) && v > 0 ? v : null;
+
+        var summaries = new List<GpuSweepRunSummary>();
+        bool completedCleanly = false;
+        try
+        {
+            Log("=== GPU FRAME-RATE SWEEP (Fixed 229/229 Fans, 6 Runs) ===");
+            Log($"Output folder: {sweepDir} | Watchdog PID={wdProc.Id}");
+            Log($"Alarms active: CPU>=88C, GPU>=82C (max EC/NVML), Hotspot>=98C, confirmed AC drain");
+
+            SaveOwnership(fixedOwned: true, dynOwned: false, gpuLocked: false);
+            FanWriteResult fanRes = writer.SetFixedFans(GigabyteWmiWriter.MaxOverrideFanDuty, reader);
+            Log($"SetFixedFans(229): Success={fanRes.Success} Verified={fanRes.Verified} Msg={fanRes.Message}");
+            if (!fanRes.Success || !fanRes.Verified)
+                throw new InvalidOperationException($"Failed to set Fixed 229/229 fans: {fanRes.Message}");
+
+            bool stopAll = false;
+            foreach (GpuSweepRunSpec spec in GpuSweepAnalyzer.DefaultRuns)
+            {
+                if (stopAll) break;
+                Console.WriteLine();
+                Log($"--- RUN {spec.RunNumber}/6: {spec.DisplayName} ---");
+
+                while (true)
+                {
+                    EcTelemetry coolEc = reader.ReadSnapshot();
+                    GpuTelemetry coolGpu = nvml.ReadSnapshot();
+                    int? gTemp = coolEc.GpuTempC.HasValue && coolGpu.TempC.HasValue
+                        ? Math.Max(coolEc.GpuTempC.Value, coolGpu.TempC.Value)
+                        : (coolEc.GpuTempC ?? coolGpu.TempC);
+                    Console.Write($"Cooldown check: CPU={coolEc.CpuTempC?.ToString() ?? "--"}C, GPU={gTemp?.ToString() ?? "--"}C (target <=65C / <=55C). Press Enter to arm Run {spec.RunNumber}, or 'q' to quit: ");
+                    string? resp = Console.ReadLine();
+                    if (string.Equals(resp?.Trim(), "q", StringComparison.OrdinalIgnoreCase))
+                    {
+                        Log("User requested early stop before run.");
+                        stopAll = true;
+                        break;
+                    }
+                    break;
+                }
+                if (stopAll) break;
+
+                // Verify clean pre-run baseline
+                EcTelemetry preEc = reader.ReadSnapshot();
+                GpuTelemetry preGpu = nvml.ReadSnapshot();
+                if (preEc.FixedFanStatus != 1 || preEc.DynamicBoostStatus != 0)
+                {
+                    throw new InvalidOperationException($"Pre-run baseline check failed before Run {spec.RunNumber}: Fix={preEc.FixedFanStatus}, Dyn={preEc.DynamicBoostStatus}, GpuPL={preGpu.EnforcedPowerLimitWatts:F1}W");
+                }
+
+                // Apply run lever
+                if (spec.DisableDynamicBoost)
+                {
+                    SaveOwnership(fixedOwned: true, dynOwned: true, gpuLocked: false);
+                    EcFlagWriteResult dynOff = writer.SetDynamicBoostStatus(0, reader);
+                    Thread.Sleep(500);
+                    GpuTelemetry checkGpu = nvml.ReadSnapshot();
+                    Log($"Apply DynBoost OFF: Success={dynOff.Success} Verified={dynOff.Verified} GpuPL={checkGpu.EnforcedPowerLimitWatts?.ToString("F2") ?? "--"}W Msg={dynOff.Message}");
+                    if (!dynOff.Success || !dynOff.Verified || (checkGpu.EnforcedPowerLimitWatts.HasValue && checkGpu.EnforcedPowerLimitWatts.Value > 96.5))
+                        throw new InvalidOperationException($"Dynamic Boost OFF verification failed before Run {spec.RunNumber}.");
+                }
+                else if (spec.LockMaxClockMHz.HasValue)
+                {
+                    SaveOwnership(fixedOwned: true, dynOwned: false, gpuLocked: true);
+                    GpuClockActionResult lockRes = GpuClockController.LockGpuClocks(GpuClockController.MinSupportedClockMHz, spec.LockMaxClockMHz.Value, markerPath);
+                    Log($"Apply GPU lock 210..{spec.LockMaxClockMHz.Value}: Success={lockRes.Success} Verified={lockRes.Verified} Msg={lockRes.Message}");
+                    if (!lockRes.Success)
+                        throw new InvalidOperationException($"GPU clock lock failed before Run {spec.RunNumber}: {lockRes.Message}");
+                }
+
+                Console.Write($"Run {spec.RunNumber} armed. Press Enter RIGHT WHEN you click 'Run Benchmark' in Cyberpunk 2077: ");
+                _ = Console.ReadLine();
+
+                string runCsv = Path.Combine(sweepDir, $"{spec.Slug}.csv");
+                using var csvLogger = new CsvTelemetryLogger();
+                csvLogger.Start(runCsv, trackSessionMarker: false);
+
+                var guard = new ThermalGuard
+                {
+                    CpuWarnC = 84,
+                    CpuCutoffC = 88,
+                    GpuWarnC = 79,
+                    GpuCutoffC = 82,
+                    GpuHotspotCutoffC = 98,
+                    ConsecutiveSamplesRequired = 2
+                };
+
+                Log($"Logging Run {spec.RunNumber} -> {runCsv} (press Enter when benchmark results screen appears)...");
+                bool aborted = false;
+                string? abortReason = null;
+                while (true)
+                {
+                    if (wdProc.HasExited)
+                    {
+                        aborted = true;
+                        abortReason = $"Watchdog exited unexpectedly (ExitCode={wdProc.ExitCode})";
+                        break;
+                    }
+
+                    DateTime nowUtc = DateTime.UtcNow;
+                    EcTelemetry ec = reader.ReadSnapshot();
+                    GpuTelemetry gpu = nvml.ReadSnapshot();
+                    PowerPlanTelemetry power = powerReader.ReadSnapshot();
+                    CpuClockTelemetry clocks = clockReader.ReadSnapshot();
+                    HwinfoTelemetry hwinfo = hwinfoReader.ReadSnapshot();
+                    CompanionAppsStatus curApps = companionDetector.GetSnapshot(nowUtc);
+                    var (gState, gMsg) = guard.Evaluate(ec, gpu, hwinfo);
+
+                    csvLogger.Write(new TelemetrySnapshot
+                    {
+                        TimestampUtc = nowUtc,
+                        TimestampLocal = nowUtc.ToLocalTime(),
+                        Ec = ec,
+                        Gpu = gpu,
+                        Power = power,
+                        CpuClocks = clocks,
+                        Hwinfo = hwinfo,
+                        CompanionApps = curApps,
+                        GuardState = gState,
+                        GuardMessage = gMsg
+                    });
+
+                    int? gDisp = ec.GpuTempC.HasValue && gpu.TempC.HasValue ? Math.Max(ec.GpuTempC.Value, gpu.TempC.Value) : (ec.GpuTempC ?? gpu.TempC);
+                    Console.WriteLine($"  [{DateTime.Now:HH:mm:ss}] CPU={ec.CpuTempC?.ToString() ?? "--"}C GPU={gDisp?.ToString() ?? "--"}C(EC:{ec.GpuTempC}/NV:{gpu.TempC}) Hot={hwinfo.GpuHotspotTempC?.ToString("F1") ?? "--"}C Pwr={gpu.PowerWatts?.ToString("F1") ?? "--"}/{gpu.EnforcedPowerLimitWatts?.ToString("F1") ?? "--"}W Clk={gpu.GraphicsClockMHz?.ToString() ?? "--"}MHz Util={gpu.GpuUtilPct?.ToString() ?? "--"}%");
+
+                    if (gState == GuardState.Cutoff)
+                    {
+                        aborted = true;
+                        abortReason = gMsg;
+                        try { Console.Beep(1200, 500); } catch { /* ignore */ }
+                        Log($"*** ABORT ALARM: {abortReason} ***");
+                        break;
+                    }
+                    if (power.IsDrainingOnAc)
+                    {
+                        aborted = true;
+                        abortReason = $"Confirmed AC battery drain ({power.BatteryRateWatts:F1} W)";
+                        try { Console.Beep(1200, 500); } catch { /* ignore */ }
+                        Log($"*** ABORT ALARM: {abortReason} ***");
+                        break;
+                    }
+
+                    bool stopKey = false;
+                    for (int w = 0; w < 10; w++)
+                    {
+                        if (Console.KeyAvailable)
+                        {
+                            ConsoleKeyInfo k = Console.ReadKey(intercept: true);
+                            if (k.Key == ConsoleKey.Enter) { stopKey = true; break; }
+                        }
+                        Thread.Sleep(100);
+                    }
+                    if (stopKey) break;
+                }
+                csvLogger.Stop();
+
+                // Immediate per-run lever restore (getter-as-source-of-truth)
+                if (spec.DisableDynamicBoost)
+                {
+                    EcFlagWriteResult dynRest = writer.RestoreDynamicBoostToBaseline(0, reader);
+                    Thread.Sleep(1000);
+                    EcTelemetry postEc = reader.ReadSnapshot();
+                    GpuTelemetry postGpu = nvml.ReadSnapshot();
+                    Log($"Restore DynBoost ON: Success={dynRest.Success} Verified={dynRest.Verified} Getter={postEc.DynamicBoostStatus} GpuPL={postGpu.EnforcedPowerLimitWatts?.ToString("F2") ?? "--"}W Msg={dynRest.Message}");
+                    if (!dynRest.Success || !dynRest.Verified || postEc.DynamicBoostStatus != 0)
+                        throw new InvalidOperationException($"Failed to restore Dynamic Boost baseline after Run {spec.RunNumber}!");
+                    SaveOwnership(fixedOwned: true, dynOwned: false, gpuLocked: false);
+                }
+                else if (spec.LockMaxClockMHz.HasValue)
+                {
+                    GpuClockActionResult resetRes = GpuClockController.ResetGpuClocks(markerPath);
+                    GpuClockStatus clkStatus = GpuClockController.ReadClockStatus(includePerfQuery: false);
+                    Log($"Reset GPU Clocks: Success={resetRes.Success} Verified={resetRes.Verified} AppClocksActive={clkStatus.AppClocksSettingActive} Msg={resetRes.Message}");
+                    if (!resetRes.Success || clkStatus.AppClocksSettingActive == true)
+                        throw new InvalidOperationException($"Failed to reset GPU clocks after Run {spec.RunNumber}!");
+                    SaveOwnership(fixedOwned: true, dynOwned: false, gpuLocked: false);
+                }
+
+                Console.Write($"Enter Average FPS for Run {spec.RunNumber} ({spec.DisplayName}) [blank to skip]: ");
+                double? avgFps = ParseOptionalDouble(Console.ReadLine());
+                Console.Write("Optional Min FPS [Enter to skip]: ");
+                double? minFps = ParseOptionalDouble(Console.ReadLine());
+                Console.Write("Optional Max FPS [Enter to skip]: ");
+                double? maxFps = ParseOptionalDouble(Console.ReadLine());
+
+                GpuSweepRunSummary sum = GpuSweepAnalyzer.AnalyzeRunCsv(spec, runCsv, avgFps, minFps, maxFps, aborted, abortReason);
+                summaries.Add(sum);
+                Log($"Run {spec.RunNumber} recorded: ActiveRows={sum.ActiveRows}/{sum.TotalRows} AvgFPS={sum.AvgFps?.ToString("F1") ?? "--"} AvgW={sum.AvgGpuPowerW?.ToString("F1") ?? "--"}W AvgClk={sum.AvgGpuClockMHz?.ToString("F0") ?? "--"}MHz GPU(EC/NV)={sum.AvgGpuEcTempC}/{sum.AvgGpuNvmlTempC}C Aborted={aborted}");
+
+                if (aborted)
+                {
+                    Log($"Halting remaining sweep runs due to abort on Run {spec.RunNumber}: {abortReason}");
+                    stopAll = true;
+                }
+            }
+
+            completedCleanly = true;
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Log($"SWEEP ABORTED: {ex.Message}");
+            return 1;
+        }
+        finally
+        {
+            Log("--- Restoring baseline hardware state ---");
+            if (curState.GpuClocksLocked || File.Exists(markerPath))
+            {
+                GpuClockActionResult r = GpuClockController.ResetGpuClocks(markerPath);
+                Log($"Finally ResetGpuClocks: Success={r.Success} Verified={r.Verified} Msg={r.Message}");
+            }
+            if (curState.DynamicBoostOverrideOwned)
+            {
+                EcFlagWriteResult r = writer.RestoreDynamicBoostToBaseline(0, reader);
+                Log($"Finally RestoreDynamicBoost(getter=0): Success={r.Success} Verified={r.Verified} Msg={r.Message}");
+            }
+            FanWriteResult relFan = writer.ReleaseFixedFans(reader);
+            Log($"Finally ReleaseFixedFans: Success={relFan.Success} Verified={relFan.Verified} Msg={relFan.Message}");
+
+            if (!relFan.Success || !relFan.Verified)
+            {
+                HardwareFailsafeRestorer.Restore(curState, statePath, new LiveFailsafeHardwareOps(reader, writer), msg => Log($"[FAILSAFE] {msg}"));
+            }
+
+            Thread.Sleep(1500);
+            EcTelemetry endEc = reader.ReadSnapshot();
+            GpuTelemetry endGpu = nvml.ReadSnapshot();
+            Log($"Final Check: Fix={endEc.FixedFanStatus} Auto={endEc.AutoFanStatus} Step={endEc.StepFanStatus} NvTgt={endEc.NvThermalTarget} Dyn={endEc.DynamicBoostStatus} GpuPL={endGpu.EnforcedPowerLimitWatts?.ToString("F2") ?? "--"}W RPM={endEc.Fan1Rpm}/{endEc.Fan2Rpm}");
+
+            hbTimer.Change(Timeout.Infinite, Timeout.Infinite);
+            WatchdogProtocol.SaveState(statePath, curState with { CleanExit = true });
+            try
+            {
+                if (!wdProc.HasExited)
+                    wdProc.WaitForExit(2000);
+            }
+            catch { /* ignore */ }
+            WatchdogProtocol.CleanupWatchdogFiles(statePath, hbPath);
+
+            if (summaries.Count > 0)
+            {
+                string md = GpuSweepAnalyzer.FormatMarkdownReport(summaries);
+                string mdPath = Path.Combine(sweepDir, "gpu-sweep-summary.md");
+                string jsonPath = Path.Combine(sweepDir, "gpu-sweep-summary.json");
+                File.WriteAllText(mdPath, md, new UTF8Encoding(false));
+                File.WriteAllText(jsonPath, JsonSerializer.Serialize(summaries, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+                Console.WriteLine();
+                Console.WriteLine(md);
+                Log($"Saved sweep summary: {mdPath}");
+            }
+            Log($"Sweep finished (Clean={completedCleanly}). Session log: {sessionLogPath}");
+        }
     }
 
     private static string? ResolveWatchdogExePath()
@@ -1532,14 +2566,51 @@ internal static class Program
         return 0;
     }
 
-    private static int RunAnalyzeSession(string csvPath, string? hwinfoCsv, bool replayGovernor)
+    private static int RunReplayLegacyGpu(string csvPath)
     {
-        SessionSummaryReport rep = SessionAnalyzer.AnalyzeCsv(csvPath, new GovernorConfig(), hwinfoCsv, replayGovernor);
+        var cfg = new GovernorConfig();
+        Console.WriteLine($"=== Legacy GPU Replay: {csvPath} ===");
+        Console.WriteLine($"Thresholds (unchanged): GPU Warn>{cfg.GpuWarnC}C Clamp>{cfg.GpuClampC}C StepDown<{cfg.GpuStepDownC}C Arm={cfg.GpuPredictiveArmTempC}C Horizon={cfg.ProjectionHorizonSec}s Slope>={cfg.RisingSlopeThresholdCPerSec:F2}C/s");
+
+        foreach (bool interp in new[] { false, true })
+        {
+            LegacyReplayReport rep = SessionAnalyzer.ReplayLegacyGpuCsv(csvPath, cfg, interpolateTo1Hz: interp);
+            string cadenceLabel = interp ? "1 Hz linear interpolation" : $"Raw cadence (~{rep.MedianRawCadenceSec:F1}s)";
+            Console.WriteLine();
+            Console.WriteLine($"[{cadenceLabel}] Format={rep.Format} | RawRows={rep.RawSampleCount} | EvalRows={rep.EvaluatedSampleCount} | Duration={rep.DurationSeconds:F0}s | GPU={rep.GpuMinC}..{rep.GpuMaxC}C | PeakPower={rep.PeakPowerW?.ToString("F1") ?? "--"}W | PeakSlope={rep.PeakGpuSlopeCPerSec?.ToString("+0.00;-0.00;0.00") ?? "--"}C/s | Final={rep.FinalState}");
+            if (rep.Transitions.Count == 0)
+            {
+                Console.WriteLine("  No governor transitions fired.");
+            }
+            else
+            {
+                foreach (LegacyReplayTransition t in rep.Transitions)
+                {
+                    string slp = t.GpuSlopeCPerSec.HasValue ? t.GpuSlopeCPerSec.Value.ToString("+0.00;-0.00;0.00", CultureInfo.InvariantCulture) : "--";
+                    string filt = t.GpuFilteredC.HasValue ? t.GpuFilteredC.Value.ToString("F1", CultureInfo.InvariantCulture) : "--";
+                    string proj = t.GpuProjectedC.HasValue ? t.GpuProjectedC.Value.ToString("F1", CultureInfo.InvariantCulture) : "--";
+                    Console.WriteLine($"  {t.TimestampLocal:HH:mm:ss} | {t.Transition} | {t.Action} | GPU raw={t.GpuTempC}C filt={filt}C slp={slp}C/s p{cfg.ProjectionHorizonSec}={proj}C pwr={t.PowerWatts?.ToString("F1") ?? "--"}W | {t.Reason}");
+                }
+            }
+        }
+        return 0;
+    }
+
+    private static int RunAnalyzeSession(string csvPath, string? hwinfoCsv, bool replayGovernor, bool ignoreHwinfo)
+    {
+        SessionSummaryReport rep = SessionAnalyzer.AnalyzeCsv(csvPath, new GovernorConfig(), hwinfoCsv, replayGovernor, ignoreHwinfo);
         var (mdPath, jsonPath) = SessionAnalyzer.SaveReport(rep);
         Console.WriteLine(SessionAnalyzer.FormatMarkdownReport(rep));
         Console.WriteLine($"Saved Markdown summary: {mdPath}");
         Console.WriteLine($"Saved JSON summary    : {jsonPath}");
         return 0;
+    }
+
+    private static int RunProbeGpuBoost()
+    {
+        GpuProbeReport rep = CudaLightProbe.RunLightActivityAndSample(durationMs: 2500, maxSafeTempC: 65);
+        Console.WriteLine($"ProbeSuccess={rep.Success} Samples={rep.SampleCount} MinSmMHz={rep.MinSmMHz} MaxSmMHz={rep.MaxSmMHz} AvgSmMHz={rep.AvgSmMHz:F1} PeakTempC={rep.PeakTempC} PeakPowerW={rep.PeakPowerW:F1} AbortedForTemp={rep.AbortedForTemp} Error={rep.Error}");
+        return rep.Success ? 0 : 1;
     }
 
     private static string FormatTrendCol(ChannelTrend t)
@@ -1560,6 +2631,10 @@ internal static class Program
         Console.WriteLine("  aorusctl --diff [--interval <ms>] [--log <path>] [--no-nvml]");
         Console.WriteLine("  aorusctl --governor [--interval <ms>] [--cpu-warn <C>] [--cpu-clamp <C>] [--cpu-stepdown <C>] [--gpu-warn <C>] [--gpu-clamp <C>] [--gpu-stepdown <C>] [--log <path>] [--csv <path>] [--no-nvml]");
         Console.WriteLine("  aorusctl --test-fan-watchdog [--duty <57..229>]");
+        Console.WriteLine("  aorusctl --test-ec-watchdog --target <nvthermal|autofan|stepfan|dynamicboost|aiboost>");
+        Console.WriteLine("  aorusctl --probe-wmi-coupling");
+        Console.WriteLine("  aorusctl --restore-dynamic-boost");
+        Console.WriteLine("  aorusctl --gpu-sweep");
         Console.WriteLine("  aorusctl --verify-cpu-caps");
         Console.WriteLine("  aorusctl --test-power-watchdog");
         Console.WriteLine("  aorusctl --reclone-plan [--base-plan \"<name>\"]");
@@ -1567,8 +2642,10 @@ internal static class Program
         Console.WriteLine("  aorusctl --test-gpu-watchdog [--max-clock <210..600>]");
         Console.WriteLine("  aorusctl --test-gpu-power-limit [--watts <45..140>]");
         Console.WriteLine("  aorusctl --check-stale-gpu-lock");
+        Console.WriteLine("  aorusctl --probe-gpu-boost");
         Console.WriteLine("  aorusctl --sample-cpu-temp [--samples <1..30>] [--no-nvml]");
-        Console.WriteLine("  aorusctl --analyze-session <telemetry.csv> [--hwinfo-csv <hwinfo.csv>] [--replay-governor]");
+        Console.WriteLine("  aorusctl --analyze-session <telemetry.csv> [--hwinfo-csv <hwinfo.csv>] [--replay-governor] [--no-hwinfo]");
+        Console.WriteLine("  aorusctl --replay-legacy-gpu <legacy-gpu.csv>");
         Console.WriteLine("  aorusctl --list-hwinfo-temps");
         Console.WriteLine("  aorusctl --check-crash");
         Console.WriteLine("  aorusctl --set-charge-limit <50..95>");

@@ -25,6 +25,14 @@ public sealed record FanWriteResult(
     int? Rpm2,
     string Message);
 
+public sealed record EcFlagWriteResult(
+    bool Success,
+    bool Verified,
+    string MethodName,
+    byte RequestedValue,
+    int? ActualValue,
+    string Message);
+
 /// <summary>
 /// EC/BIOS writer for battery charge limits (SetChargePolicy, SetChargeStop)
 /// and verified fixed-fan override/release (SetFixedFanSpeed, SetFixedFanStatus).
@@ -122,7 +130,7 @@ public sealed class GigabyteWmiWriter : IDisposable
     /// Overrides both fans to a fixed duty (57..229).
     /// Always calls SetFixedFanSpeed BEFORE SetFixedFanStatus(1) so 0 RPM is never latched.
     /// </summary>
-    public FanWriteResult SetFixedFans(int duty, GigabyteWmiReader reader)
+    public FanWriteResult SetFixedFans(int duty, GigabyteWmiReader reader, Action<string>? afterWriteBeforeReadbackHook = null)
     {
         byte validDuty = ValidateFixedFanDuty(duty);
         if (_disposed)
@@ -152,6 +160,8 @@ public sealed class GigabyteWmiWriter : IDisposable
             ResetInstance();
             return new FanWriteResult(false, false, "SetFixedFans", null, null, null, null, null, null, $"WMI write error: {ex.Message}");
         }
+
+        afterWriteBeforeReadbackHook?.Invoke("SetFixedFans");
 
         Thread.Sleep(500);
         EcTelemetry rb = reader.ReadSnapshot();
@@ -214,6 +224,235 @@ public sealed class GigabyteWmiWriter : IDisposable
             : $"Release mismatch: expected FixedFan=0; got FixedFan={rb.FixedFanStatus}";
 
         return new FanWriteResult(true, verified, "ReleaseFixedFans", rb.FixedFanStatus, rb.FixedFanSpeed, rb.CpuFanDutyRaw, rb.GpuFanDutyRaw, rb.Fan1Rpm, rb.Fan2Rpm, msg);
+    }
+
+    /// <summary>
+    /// Observed polarity per EC setter method.
+    /// SetDynamicBoostStatus is inverted relative to GetDynamicBoostStatus on this AORUS 16X ASG:
+    /// Set(1) -> Get()==0 (Dynamic Boost ON, 109-140 W), Set(0) -> Get()==1 (Dynamic Boost OFF, 95.00 W).
+    /// </summary>
+    public static bool IsGetterInverted(string methodName) =>
+        methodName.Equals("SetDynamicBoostStatus", StringComparison.OrdinalIgnoreCase);
+
+    public static byte ToSetterArg(string methodName, byte desiredGetterValue)
+    {
+        if (desiredGetterValue > 1)
+            throw new ArgumentOutOfRangeException(nameof(desiredGetterValue), desiredGetterValue, $"{methodName} accepts only binary values 0 or 1.");
+        return IsGetterInverted(methodName) ? (byte)(1 - desiredGetterValue) : desiredGetterValue;
+    }
+
+    public static byte ToExpectedGetter(string methodName, byte setterArg)
+    {
+        if (setterArg > 1)
+            throw new ArgumentOutOfRangeException(nameof(setterArg), setterArg, $"{methodName} accepts only binary values 0 or 1.");
+        return IsGetterInverted(methodName) ? (byte)(1 - setterArg) : setterArg;
+    }
+
+    /// <summary>
+    /// Getter-as-source-of-truth restore helper: reads baseline first, writes expected setter arg,
+    /// polls read-back over ~2.5 s without re-writing, and if still mismatched tries the opposite
+    /// setter arg once with read-back.
+    /// </summary>
+    public static EcFlagWriteResult RestoreBinaryFlagWithFallback(
+        string methodName,
+        byte desiredGetterValue,
+        bool getterInverted,
+        Func<int?> readGetter,
+        Action<byte> writeSetter,
+        Action<int> sleepMs)
+    {
+        if (desiredGetterValue > 1)
+            throw new ArgumentOutOfRangeException(nameof(desiredGetterValue), desiredGetterValue, $"{methodName} accepts only binary values 0 or 1.");
+
+        int? current = readGetter();
+        if (current == desiredGetterValue)
+        {
+            return new EcFlagWriteResult(true, true, methodName, desiredGetterValue, current,
+                $"Already at baseline getter {methodName}={current}; no write needed");
+        }
+
+        byte primarySetter = getterInverted ? (byte)(1 - desiredGetterValue) : desiredGetterValue;
+        int[] waitScheduleMs = [250, 500, 750, 1000];
+
+        writeSetter(primarySetter);
+        int? actual = null;
+        foreach (int wait in waitScheduleMs)
+        {
+            sleepMs(wait);
+            actual = readGetter();
+            if (actual == desiredGetterValue)
+            {
+                return new EcFlagWriteResult(true, true, methodName, primarySetter, actual,
+                    $"Restored {methodName}(setter={primarySetter}) -> getter={actual}");
+            }
+        }
+
+        byte oppositeSetter = (byte)(1 - primarySetter);
+        writeSetter(oppositeSetter);
+        foreach (int wait in waitScheduleMs)
+        {
+            sleepMs(wait);
+            actual = readGetter();
+            if (actual == desiredGetterValue)
+            {
+                return new EcFlagWriteResult(true, true, methodName, oppositeSetter, actual,
+                    $"Restored {methodName} via opposite-value fallback (setter={oppositeSetter}) -> getter={actual}");
+            }
+        }
+
+        return new EcFlagWriteResult(true, false, methodName, oppositeSetter, actual,
+            $"Restore mismatch for {methodName}: target getter={desiredGetterValue}; tried setter={primarySetter} and {oppositeSetter}; final getter={actual?.ToString() ?? "null"}");
+    }
+
+    public EcFlagWriteResult SetAutoFanStatus(bool enable, GigabyteWmiReader reader) =>
+        ApplyBinaryEcFlag("SetAutoFanStatus", enable ? (byte)1 : (byte)0, reader, ec => ec.AutoFanStatus);
+
+    public EcFlagWriteResult SetStepFanStatus(bool enable, GigabyteWmiReader reader) =>
+        ApplyBinaryEcFlag("SetStepFanStatus", enable ? (byte)1 : (byte)0, reader, ec => ec.StepFanStatus);
+
+    public EcFlagWriteResult SetNvThermalTarget(byte value, GigabyteWmiReader reader) =>
+        ApplyBinaryEcFlag("SetNvThermalTarget", value, reader, ec => ec.NvThermalTarget);
+
+    public EcFlagWriteResult SetDynamicBoostStatus(byte value, GigabyteWmiReader reader) =>
+        ApplyBinaryEcFlag("SetDynamicBoostStatus", value, reader, ec => ec.DynamicBoostStatus);
+
+    public EcFlagWriteResult SetAIBoostStatus(byte value, GigabyteWmiReader reader) =>
+        ApplyBinaryEcFlag("SetAIBoostStatus", value, reader, ec => ec.AiBoostStatus);
+
+    public EcFlagWriteResult RestoreAutoFanToBaseline(byte baselineGetter, GigabyteWmiReader reader) =>
+        RestoreBinaryEcFlagToBaseline("SetAutoFanStatus", baselineGetter, reader, ec => ec.AutoFanStatus);
+
+    public EcFlagWriteResult RestoreStepFanToBaseline(byte baselineGetter, GigabyteWmiReader reader) =>
+        RestoreBinaryEcFlagToBaseline("SetStepFanStatus", baselineGetter, reader, ec => ec.StepFanStatus);
+
+    public EcFlagWriteResult RestoreNvThermalTargetToBaseline(byte baselineGetter, GigabyteWmiReader reader) =>
+        RestoreBinaryEcFlagToBaseline("SetNvThermalTarget", baselineGetter, reader, ec => ec.NvThermalTarget);
+
+    public EcFlagWriteResult RestoreDynamicBoostToBaseline(byte baselineGetter, GigabyteWmiReader reader) =>
+        RestoreBinaryEcFlagToBaseline("SetDynamicBoostStatus", baselineGetter, reader, ec => ec.DynamicBoostStatus);
+
+    public EcFlagWriteResult RestoreAIBoostToBaseline(byte baselineGetter, GigabyteWmiReader reader) =>
+        RestoreBinaryEcFlagToBaseline("SetAIBoostStatus", baselineGetter, reader, ec => ec.AiBoostStatus);
+
+    private EcFlagWriteResult RestoreBinaryEcFlagToBaseline(
+        string methodName,
+        byte baselineGetterValue,
+        GigabyteWmiReader reader,
+        Func<EcTelemetry, int?> readbackSelector)
+    {
+        if (baselineGetterValue > 1)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(baselineGetterValue),
+                baselineGetterValue,
+                $"{methodName} accepts only binary values 0 or 1.");
+        }
+
+        if (_disposed)
+            return new EcFlagWriteResult(false, false, methodName, baselineGetterValue, null, "Writer disposed");
+
+        if (!EnsureConnected(out string? connError))
+            return new EcFlagWriteResult(false, false, methodName, baselineGetterValue, null, connError ?? "Unable to connect to GB_WMIACPI_Set");
+
+        try
+        {
+            return RestoreBinaryFlagWithFallback(
+                methodName,
+                baselineGetterValue,
+                IsGetterInverted(methodName),
+                () =>
+                {
+                    EcTelemetry snap = reader.ReadSnapshot();
+                    return snap.IsAvailable ? readbackSelector(snap) : null;
+                },
+                arg => InvokeDataByte(methodName, arg),
+                Thread.Sleep);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            ResetInstance();
+            return new EcFlagWriteResult(false, false, methodName, baselineGetterValue, null, $"Access denied -- run as Administrator to invoke {methodName}");
+        }
+        catch (ManagementException ex) when (IsAccessDenied(ex))
+        {
+            ResetInstance();
+            return new EcFlagWriteResult(false, false, methodName, baselineGetterValue, null, $"Access denied -- run as Administrator to invoke {methodName}");
+        }
+        catch (Exception ex) when (ex is ManagementException or COMException)
+        {
+            ResetInstance();
+            return new EcFlagWriteResult(false, false, methodName, baselineGetterValue, null, $"WMI write error ({methodName}): {ex.Message}");
+        }
+    }
+
+    private EcFlagWriteResult ApplyBinaryEcFlag(
+        string methodName,
+        byte value,
+        GigabyteWmiReader reader,
+        Func<EcTelemetry, int?> readbackSelector)
+    {
+        if (value > 1)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(value),
+                value,
+                $"{methodName} accepts only binary values 0 or 1.");
+        }
+
+        if (_disposed)
+            return new EcFlagWriteResult(false, false, methodName, value, null, "Writer disposed");
+
+        if (!EnsureConnected(out string? connError))
+            return new EcFlagWriteResult(false, false, methodName, value, null, connError ?? "Unable to connect to GB_WMIACPI_Set");
+
+        byte expectedGetter = ToExpectedGetter(methodName, value);
+
+        try
+        {
+            InvokeDataByte(methodName, value);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            ResetInstance();
+            return new EcFlagWriteResult(false, false, methodName, value, null, $"Access denied -- run as Administrator to invoke {methodName}");
+        }
+        catch (ManagementException ex) when (IsAccessDenied(ex))
+        {
+            ResetInstance();
+            return new EcFlagWriteResult(false, false, methodName, value, null, $"Access denied -- run as Administrator to invoke {methodName}");
+        }
+        catch (Exception ex) when (ex is ManagementException or COMException)
+        {
+            ResetInstance();
+            return new EcFlagWriteResult(false, false, methodName, value, null, $"WMI write error ({methodName}): {ex.Message}");
+        }
+
+        int[] waitScheduleMs = [250, 500, 500, 500];
+        EcTelemetry rb = new();
+        int? actual = null;
+        foreach (int wait in waitScheduleMs)
+        {
+            Thread.Sleep(wait);
+            rb = reader.ReadSnapshot();
+            if (!rb.IsAvailable)
+                continue;
+
+            actual = readbackSelector(rb);
+            if (actual == expectedGetter)
+            {
+                return new EcFlagWriteResult(true, true, methodName, value, actual,
+                    $"Verified {methodName}(setter={value}) -> getter={actual}");
+            }
+        }
+
+        if (!rb.IsAvailable)
+        {
+            return new EcFlagWriteResult(true, false, methodName, value, null,
+                $"Wrote {methodName}(setter={value}), but read-back failed: {rb.Error}");
+        }
+
+        return new EcFlagWriteResult(true, false, methodName, value, actual,
+            $"Read-back mismatch for {methodName}: setter={value}, expected getter={expectedGetter}; got {actual?.ToString() ?? "null"}");
     }
 
     private ChargeWriteResult ApplyChargeSettings(byte policy, byte stop, GigabyteWmiReader reader)

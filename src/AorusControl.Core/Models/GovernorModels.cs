@@ -8,11 +8,20 @@ public enum GovernorState
     SensorFault
 }
 
+public enum GovernorClampTier
+{
+    None,
+    Moderate,
+    Hard
+}
+
 public enum GovernorAction
 {
     None,
     WouldRampFans,
     WouldClampPower,
+    WouldEscalateToHardClamp,
+    WouldStepDownToModerate,
     WouldStepDownToWarning,
     WouldReleaseToNormal,
     WouldRestoreFirmware
@@ -34,13 +43,23 @@ public sealed record GovernorConfig
     public int TrendWindowSec { get; init; } = 10;
     public int ProjectionHorizonSec { get; init; } = 10;
     public int WarnToClampRiseSec { get; init; } = 10;
+    public int ModerateToHardRiseSec { get; init; } = 10;
+    public int HardClampSevereOvershootC { get; init; } = 3;
     public int StepDownHoldSec { get; init; } = 30;
 
+    /// <summary>Missing-read fault timeout; actual trigger time is nominal plus up to one poll interval.</summary>
     public int MissingReadFaultSec { get; init; } = 5;
+    /// <summary>Stuck-sensor active-load fault timeout; actual trigger time is nominal plus up to one poll interval.</summary>
     public int StuckActiveFaultSec { get; init; } = 30;
+    public double StuckIndependentTempDeltaC { get; init; } = 4.0;
+    public double StuckIndependentPowerDeltaW { get; init; } = 15.0;
+    public int StuckFanDutyRiseDelta { get; init; } = 25;
+    public int StuckFanDutyModeCooldownSec { get; init; } = 15;
+    public int StuckFanDutyMaxGpuTempC { get; init; } = 65;
     public int StuckIdleFaultSec { get; init; } = 120;
     public int StuckSingleSensorPlateauFaultSec { get; init; } = 180;
-    public double HwinfoCpuDivergenceFaultC { get; init; } = 8.0;
+    public double HwinfoCpuDivergenceFaultC { get; init; } = 12.0;
+    public int HwinfoCpuDivergenceHoldSec { get; init; } = 15;
 
     public double RisingSlopeThresholdCPerSec { get; init; } = 0.25;
     public int CpuPredictiveArmTempC { get; init; } = 75;
@@ -65,6 +84,11 @@ public sealed record GovernorEvaluation
     public DateTime TimestampLocal { get; init; }
     public GovernorState PreviousState { get; init; }
     public GovernorState State { get; init; }
+    public GovernorClampTier PreviousClampTier { get; init; } = GovernorClampTier.None;
+    public GovernorClampTier ClampTier { get; init; } = GovernorClampTier.None;
+    public string StateDisplayName => State == GovernorState.Clamp && ClampTier != GovernorClampTier.None
+        ? $"Clamp({ClampTier})"
+        : State.ToString();
     public bool StateChanged { get; init; }
     public GovernorAction IntendedAction { get; init; }
     public string Reason { get; init; } = string.Empty;

@@ -93,6 +93,18 @@ public sealed class TrayManager : IDisposable
         _notifyIcon.ShowBalloonTip(4000, title, message, WinForms.ToolTipIcon.Warning);
     }
 
+    public void ShowError(string title, string message)
+    {
+        if (_disposed) return;
+        _notifyIcon.ShowBalloonTip(5000, title, message, WinForms.ToolTipIcon.Error);
+    }
+
+    public void ShowInfo(string title, string message)
+    {
+        if (_disposed) return;
+        _notifyIcon.ShowBalloonTip(3000, title, message, WinForms.ToolTipIcon.Info);
+    }
+
     private static Icon CreateTrayIcon()
     {
         using var bmp = new Bitmap(32, 32);

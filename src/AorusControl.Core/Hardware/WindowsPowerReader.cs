@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using AorusControl.Core.Models;
+using AorusControl.Core.Services;
 
 namespace AorusControl.Core.Hardware;
 
@@ -8,6 +9,7 @@ namespace AorusControl.Core.Hardware;
 /// </summary>
 public sealed class WindowsPowerReader
 {
+    private readonly AcBatteryDrainTracker _acDrainTracker = new();
     private static readonly Guid SubProcessor = new("54533251-82be-4824-96c1-47b60b740d00");
     private static readonly Guid ProcFreqMax = new("75b0ae3f-bce0-45a7-8c89-c9611c25e100");
     private static readonly Guid ProcFreqMaxClass1 = new("75b0ae3f-bce0-45a7-8c89-c9611c25e101");
@@ -127,6 +129,8 @@ public sealed class WindowsPowerReader
             eCoreCap = ReadFreqCap(schemeGuid.Value, ProcFreqMax, onAc ?? true);
         }
 
+        AcBatteryDrainState drainState = _acDrainTracker.Update(DateTime.UtcNow, onAc, battRateW, battRemMWh);
+
         return new PowerPlanTelemetry
         {
             OnAcPower = onAc,
@@ -136,6 +140,8 @@ public sealed class WindowsPowerReader
             BatteryRateWatts = battRateW,
             BatteryRemainingMWh = battRemMWh,
             BatteryFullChargeMWh = battMaxMWh,
+            IsDrainingOnAc = drainState.IsConfirmedDrain,
+            IsBatterySignFlipSuspected = drainState.IsSuspectedSignFlip,
             ActivePlanGuid = schemeGuid,
             ActivePlanName = schemeName,
             PcoreMaxFreqMHz = pCoreCap,

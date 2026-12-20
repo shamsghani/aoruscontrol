@@ -22,24 +22,67 @@ public sealed class TemperatureGovernor
     private string? _faultReason;
 
     private DateTime? _warningEnteredAtUtc;
+    private DateTime? _moderateEnteredAtUtc;
     private double? _warningEntryCpuC;
     private double? _warningEntryGpuC;
     private DateTime? _belowStepDownSinceUtc;
     private int _consecutiveCpuProjClamp;
     private int _consecutiveGpuProjClamp;
 
-    private int? _lastFan1Rpm;
-    private int? _lastFan2Rpm;
-    private DateTime? _rpmChangedAtUtc;
-    private double? _lastHwinfoPkgPowerW;
-    private DateTime? _hwinfoPowerChangedAtUtc;
-    private double? _lastHwinfoPkgTempC;
-    private DateTime? _hwinfoPkgTempChangedAtUtc;
-    private double? _lastGpuPowerW;
-    private DateTime? _gpuPowerChangedAtUtc;
+    private struct MinMaxTracker
+    {
+        public double? Min;
+        public double? Max;
+
+        public double Swing => (Min.HasValue && Max.HasValue) ? Max.Value - Min.Value : 0.0;
+
+        public void Update(double? value)
+        {
+            if (!value.HasValue || double.IsNaN(value.Value) || double.IsInfinity(value.Value))
+                return;
+            double v = value.Value;
+            if (!Min.HasValue || v < Min.Value) Min = v;
+            if (!Max.HasValue || v > Max.Value) Max = v;
+        }
+
+        public void Reset()
+        {
+            Min = null;
+            Max = null;
+        }
+    }
+
+    private struct FlatWindowTrackers
+    {
+        public MinMaxTracker HwinfoCpuTemp;
+        public MinMaxTracker HwinfoCpuPower;
+        public MinMaxTracker HwinfoGpuHotspot;
+        public MinMaxTracker EcGpuTemp;
+        public MinMaxTracker NvmlGpuTemp;
+        public MinMaxTracker GpuPower;
+
+        public void Reset()
+        {
+            HwinfoCpuTemp.Reset();
+            HwinfoCpuPower.Reset();
+            HwinfoGpuHotspot.Reset();
+            EcGpuTemp.Reset();
+            NvmlGpuTemp.Reset();
+            GpuPower.Reset();
+        }
+    }
+
+    private DateTime? _hwinfoDivergentSinceUtc;
+    private FlatWindowTrackers _cpuFlatTrackers;
+    private FlatWindowTrackers _gpuFlatTrackers;
+    private (int? Auto, int? Fixed, int? Step, int? NvTgt)? _lastEcModeTuple;
+    private DateTime? _lastEcModeChangeUtc;
+    private int? _cpuFlatMinDuty;
+    private int? _cpuFlatLastDuty;
 
     public GovernorConfig Config { get; private set; }
     public GovernorState State { get; private set; } = GovernorState.Normal;
+    public GovernorClampTier ClampTier { get; private set; } = GovernorClampTier.None;
     public GovernorEvaluation? LastEvaluation { get; private set; }
 
     public TemperatureGovernor(GovernorConfig? config = null)
@@ -61,21 +104,45 @@ public sealed class TemperatureGovernor
         _gpuMissingSinceUtc = null;
         _faultReason = null;
         _warningEnteredAtUtc = null;
+        _moderateEnteredAtUtc = null;
         _belowStepDownSinceUtc = null;
         _consecutiveCpuProjClamp = 0;
         _consecutiveGpuProjClamp = 0;
-        _lastFan1Rpm = null;
-        _lastFan2Rpm = null;
-        _rpmChangedAtUtc = null;
-        _lastHwinfoPkgPowerW = null;
-        _hwinfoPowerChangedAtUtc = null;
-        _lastHwinfoPkgTempC = null;
-        _hwinfoPkgTempChangedAtUtc = null;
-        _lastGpuPowerW = null;
-        _gpuPowerChangedAtUtc = null;
+        _hwinfoDivergentSinceUtc = null;
+        _cpuFlatTrackers.Reset();
+        _gpuFlatTrackers.Reset();
+        _lastEcModeTuple = null;
+        _lastEcModeChangeUtc = null;
+        _cpuFlatMinDuty = null;
+        _cpuFlatLastDuty = null;
         _cpuSamples.Clear();
         _gpuSamples.Clear();
         State = GovernorState.Normal;
+        ClampTier = GovernorClampTier.None;
+    }
+
+    /// <summary>
+    /// Clears pre-sleep trend and sensor-freeze timers after wake/resume without erasing
+    /// the current Warning/Clamp state so hardware overrides can be re-verified post-wake.
+    /// </summary>
+    public void ResetTrendBuffersOnResume()
+    {
+        _cpuSamples.Clear();
+        _gpuSamples.Clear();
+        _cpuMissingSinceUtc = null;
+        _gpuMissingSinceUtc = null;
+        _cpuUnchangedSinceUtc = null;
+        _gpuUnchangedSinceUtc = null;
+        _moderateEnteredAtUtc = null;
+        _consecutiveCpuProjClamp = 0;
+        _consecutiveGpuProjClamp = 0;
+        _hwinfoDivergentSinceUtc = null;
+        _cpuFlatTrackers.Reset();
+        _gpuFlatTrackers.Reset();
+        _lastEcModeTuple = null;
+        _lastEcModeChangeUtc = null;
+        _cpuFlatMinDuty = null;
+        _cpuFlatLastDuty = null;
     }
 
     public GovernorEvaluation Evaluate(
@@ -86,6 +153,7 @@ public sealed class TemperatureGovernor
         HwinfoTelemetry? hwinfo = null)
     {
         GovernorState prev = State;
+        GovernorClampTier prevTier = ClampTier;
         int? rawCpu = TelemetrySanity.SanitizeTempC(ec.CpuTempC);
         int? ecGpu = TelemetrySanity.SanitizeEcGpuTempC(ec.GpuTempC, out bool ecGpuZero);
         int? nvmlGpu = TelemetrySanity.SanitizeTempC(gpu.TempC);
@@ -103,6 +171,7 @@ public sealed class TemperatureGovernor
             _gpuMissingSinceUtc = null;
             _gpuUnchangedSinceUtc = null;
             _lastRawGpu = null;
+            _gpuFlatTrackers.Reset();
             _gpuSamples.Clear();
         }
 
@@ -115,15 +184,15 @@ public sealed class TemperatureGovernor
         ChannelTrend cpuTrend = ComputeTrend(_cpuSamples, nowUtc, rawCpu);
         ChannelTrend gpuTrend = ComputeTrend(_gpuSamples, nowUtc, rawGpu);
 
-        UpdateCrossCheckLiveness(nowUtc, ec, safeGpuPowerW, hwinfo);
-
         // 1. Sensor health checks (missing or stuck reads)
-        string? detectedFault = CheckSensorFault(nowUtc, rawCpu, rawGpu, safeGpuPowerW, gpuAsleep, hwinfo);
+        string? detectedFault = CheckSensorFault(nowUtc, ec, rawCpu, rawGpu, ecGpu, nvmlGpu, safeGpuPowerW, gpuAsleep, hwinfo);
         if (detectedFault != null)
         {
             State = GovernorState.SensorFault;
+            ClampTier = GovernorClampTier.None;
             _faultReason = detectedFault;
             _warningEnteredAtUtc = null;
+            _moderateEnteredAtUtc = null;
             _belowStepDownSinceUtc = null;
             _consecutiveCpuProjClamp = 0;
             _consecutiveGpuProjClamp = 0;
@@ -134,7 +203,9 @@ public sealed class TemperatureGovernor
                 TimestampLocal = nowUtc.ToLocalTime(),
                 PreviousState = prev,
                 State = State,
-                StateChanged = prev != State,
+                PreviousClampTier = prevTier,
+                ClampTier = ClampTier,
+                StateChanged = prev != State || prevTier != ClampTier,
                 IntendedAction = GovernorAction.WouldRestoreFirmware,
                 Reason = detectedFault,
                 ActionSummary = FormatActionSummary(GovernorAction.WouldRestoreFirmware, Config.LogOnly),
@@ -157,6 +228,8 @@ public sealed class TemperatureGovernor
                 TimestampLocal = nowUtc.ToLocalTime(),
                 PreviousState = prev,
                 State = State,
+                PreviousClampTier = prevTier,
+                ClampTier = ClampTier,
                 StateChanged = false,
                 IntendedAction = GovernorAction.None,
                 Reason = "Waiting for valid sensor read (transient miss)",
@@ -172,18 +245,38 @@ public sealed class TemperatureGovernor
             });
         }
 
-        // Recover cleanly from SensorFault once valid changing reads return
+        // Recover cleanly from SensorFault once valid changing reads return; purge stale pre-fault samples
         if (State == GovernorState.SensorFault)
         {
             _faultReason = null;
             _warningEnteredAtUtc = null;
+            _moderateEnteredAtUtc = null;
             _belowStepDownSinceUtc = null;
+            _consecutiveCpuProjClamp = 0;
+            _consecutiveGpuProjClamp = 0;
+            _hwinfoDivergentSinceUtc = null;
+            _cpuFlatTrackers.Reset();
+            _gpuFlatTrackers.Reset();
+            _cpuSamples.Clear();
+            _gpuSamples.Clear();
+            if (rawCpu.HasValue)
+                AddSample(_cpuSamples, nowUtc, rawCpu.Value);
+            if (rawGpu.HasValue)
+                AddSample(_gpuSamples, nowUtc, rawGpu.Value);
+            cpuTrend = ComputeTrend(_cpuSamples, nowUtc, rawCpu);
+            gpuTrend = ComputeTrend(_gpuSamples, nowUtc, rawGpu);
             State = GovernorState.Normal;
+            ClampTier = GovernorClampTier.None;
             prev = GovernorState.SensorFault;
         }
 
         double cpuFilt = cpuTrend.FilteredTempC ?? rawCpu.Value;
         double? gpuFilt = rawGpu.HasValue ? (gpuTrend.FilteredTempC ?? rawGpu.Value) : null;
+
+        int cpuSevereThreshold = Config.CpuClampC + Config.HardClampSevereOvershootC;
+        int gpuSevereThreshold = Config.GpuClampC + Config.HardClampSevereOvershootC;
+        bool cpuSevereClamp = cpuFilt >= cpuSevereThreshold;
+        bool gpuSevereClamp = gpuFilt.HasValue && gpuFilt.Value >= gpuSevereThreshold;
 
         bool cpuAboveClamp = cpuFilt > Config.CpuClampC;
         bool gpuAboveClamp = gpuFilt.HasValue && gpuFilt.Value > Config.GpuClampC;
@@ -227,22 +320,70 @@ public sealed class TemperatureGovernor
             ? (nowUtc - _warningEnteredAtUtc.Value).TotalSeconds
             : 0.0;
 
+        double moderateElapsed = _moderateEnteredAtUtc.HasValue
+            ? (nowUtc - _moderateEnteredAtUtc.Value).TotalSeconds
+            : 0.0;
+
+        bool cpuStillRising = cpuTrend.SlopeCPerSec.HasValue
+            ? cpuTrend.SlopeCPerSec.Value >= Config.RisingSlopeThresholdCPerSec && cpuFilt >= Config.CpuWarnC
+            : _warningEntryCpuC.HasValue && cpuFilt > _warningEntryCpuC.Value + 2.0 && cpuFilt >= Config.CpuWarnC;
+
+        bool gpuStillRising = gpuFilt.HasValue && (gpuTrend.SlopeCPerSec.HasValue
+            ? gpuTrend.SlopeCPerSec.Value >= Config.RisingSlopeThresholdCPerSec && gpuFilt.Value >= Config.GpuWarnC
+            : _warningEntryGpuC.HasValue && gpuFilt.Value > _warningEntryGpuC.Value + 2.0 && gpuFilt.Value >= Config.GpuWarnC);
+
         GovernorAction action = GovernorAction.None;
         string reason = "Within normal limits";
 
-        // 2. Hard clamp threshold (> 95 C CPU or > 85 C GPU)
-        if (cpuAboveClamp || gpuAboveClamp)
+        // 2a. Severe overshoot (>= 98 C CPU or >= 88 C GPU) jumps straight to Hard Clamp
+        if (cpuSevereClamp || gpuSevereClamp)
+        {
+            if (State != GovernorState.Clamp || ClampTier != GovernorClampTier.Hard)
+            {
+                State = GovernorState.Clamp;
+                ClampTier = GovernorClampTier.Hard;
+                _moderateEnteredAtUtc ??= nowUtc;
+                _belowStepDownSinceUtc = null;
+                action = GovernorAction.WouldEscalateToHardClamp;
+                reason = BuildThresholdText("Severe overshoot -> Hard Clamp", cpuSevereClamp, cpuFilt, cpuSevereThreshold, gpuSevereClamp, gpuFilt ?? 0, gpuSevereThreshold);
+            }
+            else
+            {
+                reason = BuildThresholdText("Holding Clamp(Hard)", cpuSevereClamp, cpuFilt, cpuSevereThreshold, gpuSevereClamp, gpuFilt ?? 0, gpuSevereThreshold);
+            }
+            _warningEnteredAtUtc ??= nowUtc;
+        }
+        // 2b. Clamp threshold (> 95 C CPU or > 85 C GPU): enters Moderate, escalates to Hard after ModerateToHardRiseSec
+        else if (cpuAboveClamp || gpuAboveClamp)
         {
             if (State != GovernorState.Clamp)
             {
                 State = GovernorState.Clamp;
+                ClampTier = GovernorClampTier.Moderate;
+                _moderateEnteredAtUtc = nowUtc;
                 _belowStepDownSinceUtc = null;
                 action = GovernorAction.WouldClampPower;
-                reason = BuildThresholdText("Above clamp threshold", cpuAboveClamp, cpuFilt, Config.CpuClampC, gpuAboveClamp, gpuFilt ?? 0, Config.GpuClampC);
+                reason = BuildThresholdText("Above clamp threshold (Moderate)", cpuAboveClamp, cpuFilt, Config.CpuClampC, gpuAboveClamp, gpuFilt ?? 0, Config.GpuClampC);
+            }
+            else if (ClampTier == GovernorClampTier.Moderate)
+            {
+                _moderateEnteredAtUtc ??= nowUtc;
+                moderateElapsed = (nowUtc - _moderateEnteredAtUtc.Value).TotalSeconds;
+                if (moderateElapsed >= Config.ModerateToHardRiseSec)
+                {
+                    ClampTier = GovernorClampTier.Hard;
+                    _belowStepDownSinceUtc = null;
+                    action = GovernorAction.WouldEscalateToHardClamp;
+                    reason = BuildThresholdText($"Still above clamp {moderateElapsed:F0}s in Moderate -> Hard Clamp", cpuAboveClamp, cpuFilt, Config.CpuClampC, gpuAboveClamp, gpuFilt ?? 0, Config.GpuClampC);
+                }
+                else
+                {
+                    reason = BuildThresholdText($"Holding Clamp(Moderate) ({moderateElapsed:F0}/{Config.ModerateToHardRiseSec}s)", cpuAboveClamp, cpuFilt, Config.CpuClampC, gpuAboveClamp, gpuFilt ?? 0, Config.GpuClampC);
+                }
             }
             else
             {
-                reason = BuildThresholdText("Holding Clamp", cpuAboveClamp, cpuFilt, Config.CpuClampC, gpuAboveClamp, gpuFilt ?? 0, Config.GpuClampC);
+                reason = BuildThresholdText("Holding Clamp(Hard)", cpuAboveClamp, cpuFilt, Config.CpuClampC, gpuAboveClamp, gpuFilt ?? 0, Config.GpuClampC);
             }
             _warningEnteredAtUtc ??= nowUtc;
         }
@@ -251,6 +392,8 @@ public sealed class TemperatureGovernor
             if (cpuAboveWarn || gpuAboveWarn || cpuProjWarnConfirmed || gpuProjWarnConfirmed)
             {
                 State = GovernorState.Warning;
+                ClampTier = GovernorClampTier.None;
+                _moderateEnteredAtUtc = null;
                 _warningEnteredAtUtc = nowUtc;
                 _belowStepDownSinceUtc = null;
                 _warningEntryCpuC = cpuFilt;
@@ -261,24 +404,21 @@ public sealed class TemperatureGovernor
         }
         else if (State == GovernorState.Warning)
         {
-            bool cpuStillRising = cpuTrend.SlopeCPerSec.HasValue
-                ? cpuTrend.SlopeCPerSec.Value >= Config.RisingSlopeThresholdCPerSec && cpuFilt >= Config.CpuWarnC - 3
-                : _warningEntryCpuC.HasValue && cpuFilt > _warningEntryCpuC.Value + 2.0 && cpuFilt >= Config.CpuWarnC;
-
-            bool gpuStillRising = gpuFilt.HasValue && (gpuTrend.SlopeCPerSec.HasValue
-                ? gpuTrend.SlopeCPerSec.Value >= Config.RisingSlopeThresholdCPerSec && gpuFilt.Value >= Config.GpuWarnC - 3
-                : _warningEntryGpuC.HasValue && gpuFilt.Value > _warningEntryGpuC.Value + 2.0 && gpuFilt.Value >= Config.GpuWarnC);
-
             string gpuDesc = gpuFilt.HasValue ? $"GPU {gpuFilt.Value:F1}C [{FmtSlope(gpuTrend.SlopeCPerSec)}]" : "GPU sleeping";
             if (warnElapsed >= Config.WarnToClampRiseSec && (cpuStillRising || gpuStillRising))
             {
                 State = GovernorState.Clamp;
+                ClampTier = GovernorClampTier.Moderate;
+                _moderateEnteredAtUtc = nowUtc;
+                _belowStepDownSinceUtc = null;
                 action = GovernorAction.WouldClampPower;
-                reason = $"Still rising {warnElapsed:F0}s after Warning (CPU {cpuFilt:F1}C [{FmtSlope(cpuTrend.SlopeCPerSec)}], {gpuDesc})";
+                reason = $"Still rising {warnElapsed:F0}s after Warning -> Moderate Clamp (CPU {cpuFilt:F1}C [{FmtSlope(cpuTrend.SlopeCPerSec)}], {gpuDesc})";
             }
             else if (bothBelowStepDown && belowElapsed >= Config.StepDownHoldSec)
             {
                 State = GovernorState.Normal;
+                ClampTier = GovernorClampTier.None;
+                _moderateEnteredAtUtc = null;
                 _warningEnteredAtUtc = null;
                 _warningEntryCpuC = null;
                 _warningEntryGpuC = null;
@@ -298,24 +438,59 @@ public sealed class TemperatureGovernor
         }
         else if (State == GovernorState.Clamp)
         {
-            if (bothBelowStepDown && belowElapsed >= Config.StepDownHoldSec)
+            string gpuDesc = gpuFilt.HasValue ? $"GPU {gpuFilt.Value:F1}C [{FmtSlope(gpuTrend.SlopeCPerSec)}]" : "GPU sleeping";
+            if (ClampTier == GovernorClampTier.Moderate)
             {
-                State = GovernorState.Warning;
-                _belowStepDownSinceUtc = null;
-                _warningEnteredAtUtc = nowUtc;
-                _warningEntryCpuC = cpuFilt;
-                _warningEntryGpuC = gpuFilt;
-                action = GovernorAction.WouldStepDownToWarning;
-                reason = gpuAsleep
-                    ? $"Step down Clamp -> Warning after {belowElapsed:F0}s below {Config.CpuStepDownC}C (GPU sleeping)"
-                    : $"Step down Clamp -> Warning after {belowElapsed:F0}s below {Config.CpuStepDownC}/{Config.GpuStepDownC}C";
+                _moderateEnteredAtUtc ??= nowUtc;
+                moderateElapsed = (nowUtc - _moderateEnteredAtUtc.Value).TotalSeconds;
+                if (moderateElapsed >= Config.ModerateToHardRiseSec && (cpuStillRising || gpuStillRising))
+                {
+                    ClampTier = GovernorClampTier.Hard;
+                    _belowStepDownSinceUtc = null;
+                    action = GovernorAction.WouldEscalateToHardClamp;
+                    reason = $"Still rising {moderateElapsed:F0}s in Moderate Clamp -> Hard Clamp (CPU {cpuFilt:F1}C [{FmtSlope(cpuTrend.SlopeCPerSec)}], {gpuDesc})";
+                }
+                else if (bothBelowStepDown && belowElapsed >= Config.StepDownHoldSec)
+                {
+                    State = GovernorState.Warning;
+                    ClampTier = GovernorClampTier.None;
+                    _moderateEnteredAtUtc = null;
+                    _belowStepDownSinceUtc = null;
+                    _warningEnteredAtUtc = nowUtc;
+                    _warningEntryCpuC = cpuFilt;
+                    _warningEntryGpuC = gpuFilt;
+                    action = GovernorAction.WouldStepDownToWarning;
+                    reason = gpuAsleep
+                        ? $"Step down Clamp(Moderate) -> Warning after {belowElapsed:F0}s below {Config.CpuStepDownC}C (GPU sleeping)"
+                        : $"Step down Clamp(Moderate) -> Warning after {belowElapsed:F0}s below {Config.CpuStepDownC}/{Config.GpuStepDownC}C";
+                }
+                else
+                {
+                    string gpuStat = gpuFilt.HasValue ? $"GPU {gpuFilt.Value:F1}C" : "GPU sleeping";
+                    reason = bothBelowStepDown
+                        ? $"Cooling in Clamp(Moderate) ({belowElapsed:F0}/{Config.StepDownHoldSec}s below {Config.CpuStepDownC}/{Config.GpuStepDownC}C)"
+                        : $"Holding Clamp(Moderate) ({moderateElapsed:F0}s elapsed; CPU {cpuFilt:F1}C, {gpuStat})";
+                }
             }
             else
             {
-                string gpuStat = gpuFilt.HasValue ? $"GPU {gpuFilt.Value:F1}C" : "GPU sleeping";
-                reason = bothBelowStepDown
-                    ? $"Cooling in Clamp ({belowElapsed:F0}/{Config.StepDownHoldSec}s below {Config.CpuStepDownC}/{Config.GpuStepDownC}C)"
-                    : $"Holding Clamp (CPU {cpuFilt:F1}C, {gpuStat})";
+                if (bothBelowStepDown && belowElapsed >= Config.StepDownHoldSec)
+                {
+                    ClampTier = GovernorClampTier.Moderate;
+                    _moderateEnteredAtUtc = nowUtc;
+                    _belowStepDownSinceUtc = null;
+                    action = GovernorAction.WouldStepDownToModerate;
+                    reason = gpuAsleep
+                        ? $"Step down Hard -> Moderate Clamp after {belowElapsed:F0}s below {Config.CpuStepDownC}C (GPU sleeping)"
+                        : $"Step down Hard -> Moderate Clamp after {belowElapsed:F0}s below {Config.CpuStepDownC}/{Config.GpuStepDownC}C";
+                }
+                else
+                {
+                    string gpuStat = gpuFilt.HasValue ? $"GPU {gpuFilt.Value:F1}C" : "GPU sleeping";
+                    reason = bothBelowStepDown
+                        ? $"Cooling in Clamp(Hard) ({belowElapsed:F0}/{Config.StepDownHoldSec}s below {Config.CpuStepDownC}/{Config.GpuStepDownC}C)"
+                        : $"Holding Clamp(Hard) (CPU {cpuFilt:F1}C, {gpuStat})";
+                }
             }
         }
 
@@ -325,7 +500,9 @@ public sealed class TemperatureGovernor
             TimestampLocal = nowUtc.ToLocalTime(),
             PreviousState = prev,
             State = State,
-            StateChanged = prev != State,
+            PreviousClampTier = prevTier,
+            ClampTier = ClampTier,
+            StateChanged = prev != State || prevTier != ClampTier,
             IntendedAction = action,
             Reason = reason,
             ActionSummary = FormatActionSummary(action, Config.LogOnly),
@@ -340,54 +517,13 @@ public sealed class TemperatureGovernor
         });
     }
 
-    private void UpdateCrossCheckLiveness(DateTime nowUtc, EcTelemetry ec, double? safeGpuPowerW, HwinfoTelemetry? hwinfo)
-    {
-        if (ec.Fan1Rpm.HasValue)
-        {
-            if (_lastFan1Rpm.HasValue && _lastFan1Rpm.Value != ec.Fan1Rpm.Value)
-                _rpmChangedAtUtc = nowUtc;
-            _lastFan1Rpm = ec.Fan1Rpm.Value;
-        }
-
-        if (ec.Fan2Rpm.HasValue)
-        {
-            if (_lastFan2Rpm.HasValue && _lastFan2Rpm.Value != ec.Fan2Rpm.Value)
-                _rpmChangedAtUtc = nowUtc;
-            _lastFan2Rpm = ec.Fan2Rpm.Value;
-        }
-
-        if (safeGpuPowerW.HasValue)
-        {
-            if (_lastGpuPowerW.HasValue && Math.Abs(_lastGpuPowerW.Value - safeGpuPowerW.Value) >= 0.5)
-                _gpuPowerChangedAtUtc = nowUtc;
-            _lastGpuPowerW = safeGpuPowerW.Value;
-        }
-
-        if (hwinfo is { IsAvailable: true })
-        {
-            if (hwinfo.CpuPackagePowerW.HasValue)
-            {
-                if (_lastHwinfoPkgPowerW.HasValue && Math.Abs(_lastHwinfoPkgPowerW.Value - hwinfo.CpuPackagePowerW.Value) >= 0.2)
-                    _hwinfoPowerChangedAtUtc = nowUtc;
-                _lastHwinfoPkgPowerW = hwinfo.CpuPackagePowerW.Value;
-            }
-
-            if (hwinfo.CpuPackageTempC.HasValue)
-            {
-                if (_lastHwinfoPkgTempC.HasValue && Math.Abs(_lastHwinfoPkgTempC.Value - hwinfo.CpuPackageTempC.Value) >= 0.1)
-                    _hwinfoPkgTempChangedAtUtc = nowUtc;
-                _lastHwinfoPkgTempC = hwinfo.CpuPackageTempC.Value;
-            }
-        }
-    }
-
-    private static bool MovedRecently(DateTime? changedAtUtc, DateTime nowUtc, double windowSec) =>
-        changedAtUtc.HasValue && (nowUtc - changedAtUtc.Value).TotalSeconds < windowSec;
-
     private string? CheckSensorFault(
         DateTime nowUtc,
+        EcTelemetry ec,
         int? rawCpu,
         int? rawGpu,
+        int? ecGpu,
+        int? nvmlGpu,
         double? gpuPowerW,
         bool gpuAsleep,
         HwinfoTelemetry? hwinfo)
@@ -426,10 +562,43 @@ public sealed class TemperatureGovernor
         {
             _lastRawCpu = rawCpu.Value;
             _cpuUnchangedSinceUtc = nowUtc;
+            _cpuFlatTrackers.Reset();
+            _cpuFlatMinDuty = null;
+            _cpuFlatLastDuty = null;
         }
         else
         {
             _cpuUnchangedSinceUtc ??= nowUtc;
+        }
+
+        _cpuFlatTrackers.HwinfoCpuTemp.Update(hwinfo is { IsAvailable: true } ? hwinfo.CpuPackageTempC : null);
+        _cpuFlatTrackers.HwinfoCpuPower.Update(hwinfo is { IsAvailable: true } ? hwinfo.CpuPackagePowerW : null);
+        _cpuFlatTrackers.EcGpuTemp.Update(ecGpu);
+        _cpuFlatTrackers.NvmlGpuTemp.Update(nvmlGpu);
+        _cpuFlatTrackers.GpuPower.Update(gpuPowerW);
+
+        var curModeTuple = (ec.AutoFanStatus, ec.FixedFanStatus, ec.StepFanStatus, ec.NvThermalTarget);
+        if (_lastEcModeTuple.HasValue && _lastEcModeTuple.Value != curModeTuple)
+        {
+            _lastEcModeChangeUtc = nowUtc;
+            _cpuFlatMinDuty = null;
+            _cpuFlatLastDuty = null;
+        }
+        _lastEcModeTuple = curModeTuple;
+
+        bool ecModeStable = ec.FixedFanStatus != 1 &&
+                            (!_lastEcModeChangeUtc.HasValue || (nowUtc - _lastEcModeChangeUtc.Value).TotalSeconds >= Config.StuckFanDutyModeCooldownSec);
+        if (ecModeStable && ec.CpuFanDutyRaw.HasValue)
+        {
+            int curDuty = ec.CpuFanDutyRaw.Value;
+            if (!_cpuFlatMinDuty.HasValue || curDuty < _cpuFlatMinDuty.Value)
+                _cpuFlatMinDuty = curDuty;
+            _cpuFlatLastDuty = curDuty;
+        }
+        else if (!ecModeStable)
+        {
+            _cpuFlatMinDuty = null;
+            _cpuFlatLastDuty = null;
         }
 
         double cpuStuckSec = (nowUtc - _cpuUnchangedSinceUtc.Value).TotalSeconds;
@@ -440,69 +609,99 @@ public sealed class TemperatureGovernor
             {
                 _lastRawGpu = rawGpu.Value;
                 _gpuUnchangedSinceUtc = nowUtc;
+                _gpuFlatTrackers.Reset();
             }
             else
             {
                 _gpuUnchangedSinceUtc ??= nowUtc;
             }
+
+            _gpuFlatTrackers.HwinfoGpuHotspot.Update(hwinfo is { IsAvailable: true } ? hwinfo.GpuHotspotTempC : null);
+            _gpuFlatTrackers.EcGpuTemp.Update(ecGpu);
+            _gpuFlatTrackers.NvmlGpuTemp.Update(nvmlGpu);
+            _gpuFlatTrackers.GpuPower.Update(gpuPowerW);
+            _gpuFlatTrackers.HwinfoCpuPower.Update(hwinfo is { IsAvailable: true } ? hwinfo.CpuPackagePowerW : null);
+
             gpuStuckSec = (nowUtc - _gpuUnchangedSinceUtc.Value).TotalSeconds;
         }
 
-        bool isActive = (gpuPowerW.HasValue && gpuPowerW.Value >= Config.ActiveLoadPowerWatts)
-                        || rawCpu.Value >= Config.ActiveLoadTempC
-                        || (!gpuAsleep && rawGpu.HasValue && rawGpu.Value >= Config.ActiveLoadTempC)
-                        || State is GovernorState.Warning or GovernorState.Clamp;
-
-        if (isActive)
+        if (hwinfo is { IsAvailable: true, CpuPackageTempC: double curPkgC }
+            && Math.Abs(curPkgC - rawCpu.Value) >= Config.HwinfoCpuDivergenceFaultC)
         {
-            // 1. Multi-sensor active freeze -> immediate fault after StuckActiveFaultSec
-            if (!gpuAsleep && rawGpu.HasValue && cpuStuckSec >= Config.StuckActiveFaultSec && gpuStuckSec >= Config.StuckActiveFaultSec)
-                return $"Both CPU ({rawCpu.Value}C) and GPU ({rawGpu.Value}C) sensors stuck for {Math.Min(cpuStuckSec, gpuStuckSec):F0}s under active load";
+            _hwinfoDivergentSinceUtc ??= nowUtc;
+        }
+        else
+        {
+            _hwinfoDivergentSinceUtc = null;
+        }
 
-            // 2. CPU sensor flat -> cross-check against HWiNFO divergence, GPU temp, RPM, and HWiNFO CPU power/temp movement
-            if (cpuStuckSec >= Config.StuckActiveFaultSec)
+        // Physics-correct stuck-sensor fault:
+        // A flat reading is only a fault when an independent signal moves significantly (>= 3C or >= 15W)
+        // or HWiNFO disagrees beyond the divergence bound; flat temp with flat power is steady state / idle.
+        if (cpuStuckSec >= Config.StuckActiveFaultSec)
+        {
+            if (_hwinfoDivergentSinceUtc.HasValue
+                && (nowUtc - _hwinfoDivergentSinceUtc.Value).TotalSeconds >= Config.HwinfoCpuDivergenceHoldSec
+                && hwinfo is { IsAvailable: true, CpuPackageTempC: double pkgC })
             {
-                if (hwinfo is { IsAvailable: true, CpuPackageTempC: double pkgC }
-                    && Math.Abs(pkgC - rawCpu.Value) >= Config.HwinfoCpuDivergenceFaultC)
-                {
-                    return $"CPU temp stuck at {rawCpu.Value}C for {cpuStuckSec:F0}s while HWiNFO Pkg reads {pkgC:F1}C";
-                }
-
-                bool gpuAlive = !gpuAsleep && rawGpu.HasValue && gpuStuckSec < Config.StuckActiveFaultSec;
-                bool rpmAlive = MovedRecently(_rpmChangedAtUtc, nowUtc, Config.StuckActiveFaultSec);
-                bool hwPowerAlive = MovedRecently(_hwinfoPowerChangedAtUtc, nowUtc, Config.StuckActiveFaultSec)
-                                    || MovedRecently(_hwinfoPkgTempChangedAtUtc, nowUtc, Config.StuckActiveFaultSec);
-                bool anyCrossCheckAlive = gpuAlive || rpmAlive || hwPowerAlive;
-
-                if (!anyCrossCheckAlive)
-                    return $"CPU temp stuck at {rawCpu.Value}C for {cpuStuckSec:F0}s under active load with no cross-check sensor movement";
-
-                if (cpuStuckSec >= Config.StuckSingleSensorPlateauFaultSec)
-                {
-                    bool hwAgrees = hwinfo is { IsAvailable: true, CpuPackageTempC: double p }
-                                    && Math.Abs(p - rawCpu.Value) <= 3.0;
-                    if (!hwAgrees)
-                        return $"CPU temp stuck at {rawCpu.Value}C for {cpuStuckSec:F0}s (exceeded plateau limit)";
-                }
+                return $"CPU temp stuck at {rawCpu.Value}C for {cpuStuckSec:F0}s while HWiNFO Pkg reads {pkgC:F1}C";
             }
 
-            // 3. GPU sensor flat -> cross-check against CPU temp, RPM, and GPU power movement
-            if (!gpuAsleep && rawGpu.HasValue && gpuStuckSec >= Config.StuckActiveFaultSec)
+            if (_cpuFlatTrackers.HwinfoCpuTemp.Swing >= Config.StuckIndependentTempDeltaC)
+                return $"CPU temp stuck at {rawCpu.Value}C for {cpuStuckSec:F0}s while HWiNFO Pkg moved {_cpuFlatTrackers.HwinfoCpuTemp.Swing:F1}C";
+
+            if (_cpuFlatTrackers.HwinfoCpuPower.Swing >= Config.StuckIndependentPowerDeltaW)
+                return $"CPU temp stuck at {rawCpu.Value}C for {cpuStuckSec:F0}s while CPU power moved {_cpuFlatTrackers.HwinfoCpuPower.Swing:F0}W";
+
+            bool hwCpuTempAvailable = hwinfo is { IsAvailable: true, CpuPackageTempC: not null };
+            bool hwCpuPowerAvailable = hwinfo is { IsAvailable: true, CpuPackagePowerW: not null };
+            // Without HWiNFO CPU telemetry, Eco 30W saturation holds CPU flat while GPU load/temp vary;
+            // only fall back to GPU signals when BOTH EC CPU and GPU sensors are frozen simultaneously.
+            bool bothCpuAndGpuFlat = !gpuAsleep && rawGpu.HasValue && gpuStuckSec >= Config.StuckActiveFaultSec;
+            if (!hwCpuTempAvailable && bothCpuAndGpuFlat)
             {
-                bool cpuAlive = cpuStuckSec < Config.StuckActiveFaultSec;
-                bool rpmAlive = MovedRecently(_rpmChangedAtUtc, nowUtc, Config.StuckActiveFaultSec);
-                bool gpuPwrAlive = MovedRecently(_gpuPowerChangedAtUtc, nowUtc, Config.StuckActiveFaultSec);
+                if (_gpuFlatTrackers.GpuPower.Swing >= Config.StuckIndependentPowerDeltaW)
+                    return $"CPU & GPU temps stuck at {rawCpu.Value}/{rawGpu!.Value}C for {Math.Min(cpuStuckSec, gpuStuckSec):F0}s while GPU power moved {_gpuFlatTrackers.GpuPower.Swing:F0}W";
 
-                if (!(cpuAlive || rpmAlive || gpuPwrAlive))
-                    return $"GPU temp stuck at {rawGpu.Value}C for {gpuStuckSec:F0}s under active load with no cross-check sensor movement";
+                if (_gpuFlatTrackers.NvmlGpuTemp.Swing >= Config.StuckIndependentTempDeltaC)
+                    return $"CPU & GPU temps stuck at {rawCpu.Value}/{rawGpu!.Value}C for {Math.Min(cpuStuckSec, gpuStuckSec):F0}s while NVML GPU temp moved {_gpuFlatTrackers.NvmlGpuTemp.Swing:F1}C";
+            }
 
-                if (gpuStuckSec >= Config.StuckSingleSensorPlateauFaultSec)
-                    return $"GPU temp stuck at {rawGpu.Value}C for {gpuStuckSec:F0}s (exceeded plateau limit)";
+            if (!hwCpuTempAvailable && !hwCpuPowerAvailable && ecModeStable && _cpuFlatMinDuty.HasValue && _cpuFlatLastDuty.HasValue)
+            {
+                int dutyRise = _cpuFlatLastDuty.Value - _cpuFlatMinDuty.Value;
+                bool gpuDecoupled = gpuAsleep || (
+                    (rawGpu ?? 0) < Config.StuckFanDutyMaxGpuTempC &&
+                    Math.Max(_cpuFlatTrackers.NvmlGpuTemp.Swing, _cpuFlatTrackers.EcGpuTemp.Swing) < Config.StuckIndependentTempDeltaC &&
+                    _cpuFlatTrackers.GpuPower.Swing < Config.StuckIndependentPowerDeltaW);
+                if (gpuDecoupled && dutyRise >= Config.StuckFanDutyRiseDelta)
+                {
+                    return $"CPU temp stuck at {rawCpu.Value}C for {cpuStuckSec:F0}s while EC fan duty rose +{dutyRise} raw (GPU decoupled)";
+                }
             }
         }
 
-        if (!gpuAsleep && rawGpu.HasValue && cpuStuckSec >= Config.StuckIdleFaultSec && gpuStuckSec >= Config.StuckIdleFaultSec)
-            return $"Both CPU ({rawCpu.Value}C) and GPU ({rawGpu.Value}C) sensors unchanged for {Math.Min(cpuStuckSec, gpuStuckSec):F0}s";
+        if (!gpuAsleep && rawGpu.HasValue && gpuStuckSec >= Config.StuckActiveFaultSec)
+        {
+            if (_gpuFlatTrackers.GpuPower.Swing >= Config.StuckIndependentPowerDeltaW)
+                return $"GPU temp stuck at {rawGpu.Value}C for {gpuStuckSec:F0}s while GPU power moved {_gpuFlatTrackers.GpuPower.Swing:F0}W";
+
+            if (_gpuFlatTrackers.HwinfoGpuHotspot.Swing >= Config.StuckIndependentTempDeltaC)
+                return $"GPU temp stuck at {rawGpu.Value}C for {gpuStuckSec:F0}s while HWiNFO Hotspot moved {_gpuFlatTrackers.HwinfoGpuHotspot.Swing:F1}C";
+
+            if (_gpuFlatTrackers.EcGpuTemp.Swing >= Config.StuckIndependentTempDeltaC
+                || _gpuFlatTrackers.NvmlGpuTemp.Swing >= Config.StuckIndependentTempDeltaC)
+            {
+                double maxSensorSwing = Math.Max(_gpuFlatTrackers.EcGpuTemp.Swing, _gpuFlatTrackers.NvmlGpuTemp.Swing);
+                return $"GPU max temp stuck at {rawGpu.Value}C for {gpuStuckSec:F0}s while EC/NVML sensor moved {maxSensorSwing:F1}C";
+            }
+
+            if (!gpuPowerW.HasValue && (hwinfo == null || !hwinfo.GpuHotspotTempC.HasValue)
+                && _gpuFlatTrackers.HwinfoCpuPower.Swing >= Config.StuckIndependentPowerDeltaW)
+            {
+                return $"GPU temp stuck at {rawGpu.Value}C for {gpuStuckSec:F0}s while CPU power moved {_gpuFlatTrackers.HwinfoCpuPower.Swing:F0}W";
+            }
+        }
 
         return null;
     }
@@ -528,6 +727,7 @@ public sealed class TemperatureGovernor
         }
         else if (n == 2)
         {
+            // Hold buffer[0] on sample 2 so single spikes at n=2 are suppressed until n=3 confirms
             filtered[0] = buffer[0].TempC;
             filtered[1] = buffer[0].TempC;
         }
@@ -619,14 +819,30 @@ public sealed class TemperatureGovernor
 
     private static string FormatActionSummary(GovernorAction action, bool logOnly)
     {
-        string prefix = logOnly ? "[LOG-ONLY] " : string.Empty;
+        if (logOnly)
+        {
+            return action switch
+            {
+                GovernorAction.WouldRampFans => "[LOG-ONLY] WOULD_RAMP_FANS + notify",
+                GovernorAction.WouldClampPower => "[LOG-ONLY] WOULD_CLAMP_MODERATE + ramp fans + notify",
+                GovernorAction.WouldEscalateToHardClamp => "[LOG-ONLY] WOULD_CLAMP_HARD + ramp fans + notify",
+                GovernorAction.WouldStepDownToModerate => "[LOG-ONLY] WOULD_STEP_DOWN_TO_MODERATE (relax hard -> moderate clamp)",
+                GovernorAction.WouldStepDownToWarning => "[LOG-ONLY] WOULD_STEP_DOWN (release power clamp, keep Warning fans)",
+                GovernorAction.WouldReleaseToNormal => "[LOG-ONLY] WOULD_RELEASE_TO_NORMAL (restore profile)",
+                GovernorAction.WouldRestoreFirmware => "[LOG-ONLY] WOULD_RESTORE_FIRMWARE + alert",
+                _ => "NO_ACTION"
+            };
+        }
+
         return action switch
         {
-            GovernorAction.WouldRampFans => $"{prefix}WOULD_RAMP_FANS + notify",
-            GovernorAction.WouldClampPower => $"{prefix}WOULD_CLAMP_POWER + ramp fans + notify",
-            GovernorAction.WouldStepDownToWarning => $"{prefix}WOULD_STEP_DOWN (release power clamp, keep Warning fans)",
-            GovernorAction.WouldReleaseToNormal => $"{prefix}WOULD_RELEASE_TO_NORMAL (restore profile)",
-            GovernorAction.WouldRestoreFirmware => $"{prefix}WOULD_RESTORE_FIRMWARE + alert",
+            GovernorAction.WouldRampFans => "RAMP_FANS + notify",
+            GovernorAction.WouldClampPower => "CLAMP_MODERATE + ramp fans + notify",
+            GovernorAction.WouldEscalateToHardClamp => "CLAMP_HARD + ramp fans + notify",
+            GovernorAction.WouldStepDownToModerate => "STEP_DOWN_TO_MODERATE (relax hard -> moderate clamp)",
+            GovernorAction.WouldStepDownToWarning => "STEP_DOWN (release power clamp, keep Warning fans)",
+            GovernorAction.WouldReleaseToNormal => "RELEASE_TO_NORMAL (restore profile)",
+            GovernorAction.WouldRestoreFirmware => "RESTORE_FIRMWARE + alert",
             _ => "NO_ACTION"
         };
     }

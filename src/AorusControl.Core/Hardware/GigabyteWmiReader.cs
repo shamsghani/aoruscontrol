@@ -132,8 +132,8 @@ public sealed class GigabyteWmiReader : IDisposable
                 Thermal1C = t1,
                 Thermal2C = t2,
                 Thermal3C = t3,
-                Fan1Rpm = rpm1Raw.HasValue ? ByteSwap16((ushort)rpm1Raw.Value) : null,
-                Fan2Rpm = rpm2Raw.HasValue ? ByteSwap16((ushort)rpm2Raw.Value) : null,
+                Fan1Rpm = TelemetrySanity.SanitizeFanRpm(rpm1Raw.HasValue ? ByteSwap16((ushort)rpm1Raw.Value) : null, cpuDuty),
+                Fan2Rpm = TelemetrySanity.SanitizeFanRpm(rpm2Raw.HasValue ? ByteSwap16((ushort)rpm2Raw.Value) : null, gpuDuty),
                 CpuFanDutyRaw = cpuDuty,
                 GpuFanDutyRaw = gpuDuty,
                 AutoFanStatus = autoFan,
@@ -283,7 +283,11 @@ public sealed class GigabyteWmiReader : IDisposable
                 }
                 catch (ManagementException ex) when (!IsAccessDenied(ex))
                 {
-                    _unsupportedMethods.Add("GetFanIndexValue");
+                    if (!CoreProtectedGetters.Contains("GetFanIndexValue") &&
+                        ex.ErrorCode is ManagementStatus.NotFound or ManagementStatus.InvalidMethod or ManagementStatus.NotSupported or ManagementStatus.InvalidObject)
+                    {
+                        _unsupportedMethods.Add("GetFanIndexValue");
+                    }
                 }
             }
         }
@@ -363,6 +367,31 @@ public sealed class GigabyteWmiReader : IDisposable
         }
     }
 
+    public int? ReadPegOrSg()
+    {
+        if (_disposed || !EnsureConnected(out _))
+            return null;
+
+        try
+        {
+            return InvokeDataInt("GetPEGorSG");
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or ManagementException or COMException)
+        {
+            ResetInstance();
+            return null;
+        }
+    }
+
+    private static readonly HashSet<string> CoreProtectedGetters = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "getCpuTemp", "getGpuTemp1", "getRpm1", "getRpm2",
+        "GetCPUFanDuty", "GetGPUFanDuty", "GetFixedFanStatus", "GetFixedFanSpeed",
+        "GetAutoFanStatus", "GetStepFanStatus", "GetChargeStop", "GetChargePolicy",
+        "GetNvThermalTarget", "GetFanIndexValue", "GetDynamicBoostStatus",
+        "GetAIBoostStatus", "GetPEGorSG"
+    };
+
     private int? InvokeDataInt(string methodName) => InvokeNamedInt(methodName, "Data");
 
     private int? InvokeNamedInt(string methodName, string outPropName)
@@ -379,7 +408,11 @@ public sealed class GigabyteWmiReader : IDisposable
         }
         catch (ManagementException ex) when (!IsAccessDenied(ex))
         {
-            _unsupportedMethods.Add(methodName);
+            if (!CoreProtectedGetters.Contains(methodName) &&
+                ex.ErrorCode is ManagementStatus.NotFound or ManagementStatus.InvalidMethod or ManagementStatus.NotSupported or ManagementStatus.InvalidObject)
+            {
+                _unsupportedMethods.Add(methodName);
+            }
             return null;
         }
     }
@@ -407,7 +440,11 @@ public sealed class GigabyteWmiReader : IDisposable
         }
         catch (ManagementException ex) when (!IsAccessDenied(ex))
         {
-            _unsupportedMethods.Add(methodName);
+            if (!CoreProtectedGetters.Contains(methodName) &&
+                ex.ErrorCode is ManagementStatus.NotFound or ManagementStatus.InvalidMethod or ManagementStatus.NotSupported or ManagementStatus.InvalidObject)
+            {
+                _unsupportedMethods.Add(methodName);
+            }
             return null;
         }
     }
@@ -444,6 +481,7 @@ public sealed class GigabyteWmiReader : IDisposable
     {
         _instance?.Dispose();
         _instance = null;
+        _unsupportedMethods.Clear();
     }
 
     public void Dispose()

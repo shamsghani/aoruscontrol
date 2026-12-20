@@ -153,13 +153,11 @@ public sealed class NvmlReader : IDisposable
         if ((mask & 0x040) != 0) parts.Add("HwThermal");
         if ((mask & 0x080) != 0) parts.Add("HwPowerBrake");
         if ((mask & 0x100) != 0) parts.Add("DisplayClock");
-        if ((mask & 0x200) != 0) parts.Add("BoardLimit");
-        if ((mask & 0x400) != 0) parts.Add("Reliability");
 
-        ulong unknown = mask & ~0x7FFUL;
-        if (unknown != 0) parts.Add($"0x{unknown:X}");
+        ulong unknown = mask & ~0x1FFUL;
+        if (unknown != 0) parts.Add($"Unknown(0x{unknown:X})");
 
-        return parts.Count > 0 ? string.Join("|", parts) : $"0x{mask:X}";
+        return parts.Count > 0 ? string.Join("|", parts) : $"Unknown(0x{mask:X})";
     }
 
     private ulong? ReadThrottleReasons()
@@ -182,7 +180,9 @@ public sealed class NvmlReader : IDisposable
                     return legacyMask;
             }
 
-            _throttleUnsupported = true;
+            const int NvmlErrorNotSupported = 3;
+            if (rc == NvmlErrorNotSupported)
+                _throttleUnsupported = true;
             return null;
         }
         catch (EntryPointNotFoundException)
