@@ -19,11 +19,19 @@ public static class Program
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool AllocConsole();
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetProcessShutdownParameters(uint dwLevel, uint dwFlags);
+
     [STAThread]
     public static int Main(string[] args)
     {
+        // Shutdown before aorus-watchdog (0x200) so clean exit runs first during OS shutdown.
+        _ = SetProcessShutdownParameters(0x300, 0);
+
+        bool startMinimized = args.Any(a => a.Equals("--start-minimized", StringComparison.OrdinalIgnoreCase));
         string[] filteredArgs = args.Where(a =>
-            !a.Equals("--ui-swiss", StringComparison.OrdinalIgnoreCase)).ToArray();
+            !a.Equals("--ui-swiss", StringComparison.OrdinalIgnoreCase) &&
+            !a.Equals("--start-minimized", StringComparison.OrdinalIgnoreCase)).ToArray();
 
         if (TryHandleTestHarnessArgs(filteredArgs, out bool testHarnessEnabled, out string? testControlPath, out int rejectionExitCode))
         {
@@ -62,10 +70,24 @@ public static class Program
 
         var app = new App();
         app.InitializeComponent();
-        var window = new SwissBlueprintWindow();
-        app.MainWindow = window;
-        window.Show();
-        return app.Run();
+        SwissBlueprintWindow? window = null;
+        if (!Services.SingleInstanceGuard.TryAcquirePrimary(
+                () => app.Dispatcher.BeginInvoke(() => window?.RestoreFromTrayPublic()),
+                out Services.SingleInstanceGuard? singleGuard))
+        {
+            return 0;
+        }
+
+        using (singleGuard)
+        {
+            window = new SwissBlueprintWindow();
+            app.MainWindow = window;
+            if (startMinimized)
+                window.InitializeForHiddenStart();
+            else
+                window.Show();
+            return app.Run();
+        }
     }
 
     private static bool TryHandleTestHarnessArgs(

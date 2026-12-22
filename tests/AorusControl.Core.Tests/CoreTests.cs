@@ -143,6 +143,14 @@ internal static class Program
         Run("HotkeyRegistrationManager_PingPongRollbackPreservesPreviousOn1409AndPersistsIsolated", HotkeyRegistrationManager_PingPongRollbackPreservesPreviousOn1409AndPersistsIsolated);
         Run("TemperatureGovernor_NoHwinfoFanDutyCrossCheck_IgnoresZeroRpmSpinUpAndModeChanges", TemperatureGovernor_NoHwinfoFanDutyCrossCheck_IgnoresZeroRpmSpinUpAndModeChanges);
         Run("AppSettingsV2_SanitizePreservesProvisionalFlagsAndPopulatesStage7aDefaultsOnLegacyJson", AppSettingsV2_SanitizePreservesProvisionalFlagsAndPopulatesStage7aDefaultsOnLegacyJson);
+        Run("InstallSecurityValidator_RejectsUserWritablePathsAndAcceptsAdminOnlyAcl", InstallSecurityValidator_RejectsUserWritablePathsAndAcceptsAdminOnlyAcl);
+        Run("AppPaths_ResolvesProgramDataStateAndSiblingOnlyWatchdogInRelease", AppPaths_ResolvesProgramDataStateAndSiblingOnlyWatchdogInRelease);
+        Run("AutostartTaskService_BuildsCompliantTaskXmlAndRefusesInsecureInstallPath", AutostartTaskService_BuildsCompliantTaskXmlAndRefusesInsecureInstallPath);
+        Run("AutostartTaskService_RegistersAndRemovesViaMockSchtasksWhenSecure", AutostartTaskService_RegistersAndRemovesViaMockSchtasksWhenSecure);
+        Run("BootPlanRecoveryService_ScrubsStrandedClampCapsWithoutActivatingAndRestoresActiveManagedPlan", BootPlanRecoveryService_ScrubsStrandedClampCapsWithoutActivatingAndRestoresActiveManagedPlan);
+        Run("DeferredAutoArmController_Waits3ValidTicksTimesOutAt60sAndRespectsBootLoopBreaker", DeferredAutoArmController_Waits3ValidTicksTimesOutAt60sAndRespectsBootLoopBreaker);
+        Run("AppSettingsV2_Stage7SettingsRoundtripAndIsolatedSavePreservesProfile", AppSettingsV2_Stage7SettingsRoundtripAndIsolatedSavePreservesProfile);
+        Run("BootPlanRecoveryService_SkipsNonAdminAndNoOpsWhenCapsNormal", BootPlanRecoveryService_SkipsNonAdminAndNoOpsWhenCapsNormal);
 
         Console.WriteLine();
         Console.WriteLine($"Tests complete: {_passed} passed, {_failed} failed.");
@@ -5600,5 +5608,360 @@ internal static class Program
         {
             try { Directory.Delete(tmpDir, true); } catch { /* ignore */ }
         }
+    }
+
+    private sealed class FakeSchtasksRunner : ISchtasksRunner
+    {
+        public List<string> Calls { get; } = [];
+        public Func<string, (int, string, string)>? Handler { get; set; }
+        public (int ExitCode, string StdOut, string StdErr) Run(string arguments)
+        {
+            Calls.Add(arguments);
+            return Handler != null ? Handler(arguments) : (0, "SUCCESS", string.Empty);
+        }
+    }
+
+    private sealed class FakeBootPlanRecoveryOps : IBootPlanRecoveryOps
+    {
+        public Guid ActiveGuid { get; set; }
+        public string ActiveName { get; set; } = "Balanced";
+        public Guid? ManagedGuid { get; set; }
+        public Guid FallbackGuid { get; set; } = WindowsPowerController.BalancedPlanGuid;
+        public CpuFreqCapProfile? AcCaps { get; set; }
+        public CpuFreqCapProfile? DcCaps { get; set; }
+        public List<string> Calls { get; } = [];
+
+        public bool GetActivePlan(out Guid activeGuid, out string activeName)
+        {
+            activeGuid = ActiveGuid;
+            activeName = ActiveName;
+            return true;
+        }
+
+        public Guid? FindManagedPlanGuid(string? persistedGuid) => ManagedGuid;
+
+        public CpuFreqCapProfile? ReadFrequencyCaps(Guid planGuid, bool onAc) => onAc ? AcCaps : DcCaps;
+
+        public CpuCapApplyResult WriteFrequencyCapsWithoutActivating(Guid planGuid, bool onAc, CpuFreqCapProfile caps)
+        {
+            Calls.Add($"WRITE_NOACT:{(onAc ? "AC" : "DC")}:{caps.ProcFreqMaxMHz}/{caps.ProcFreqMax1MHz}");
+            if (onAc) AcCaps = caps; else DcCaps = caps;
+            return new CpuCapApplyResult(true, true, onAc, caps.ProcFreqMaxMHz, caps.ProcFreqMax1MHz, caps.ProcFreqMaxMHz, caps.ProcFreqMax1MHz, planGuid, "OK");
+        }
+
+        public Guid ResolveFallbackPlanGuid(string? basePlanName) => FallbackGuid;
+
+        public bool RestoreActivePlan(Guid targetGuid, out string message)
+        {
+            Calls.Add($"RESTORE_PLAN:{targetGuid}");
+            ActiveGuid = targetGuid;
+            ActiveName = "Fallback";
+            message = "Restored";
+            return true;
+        }
+    }
+
+    private static void InstallSecurityValidator_RejectsUserWritablePathsAndAcceptsAdminOnlyAcl()
+    {
+        var usersSid = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+
+        // 1. Valid %ProgramFiles%-style rules: Admin/SYSTEM/TrustedInstaller full + Users ReadAndExecute
+        var goodSec = new DirectorySecurity();
+        goodSec.AddAccessRule(new FileSystemAccessRule(TestHarnessSecurity.AdminSid, FileSystemRights.FullControl, AccessControlType.Allow));
+        goodSec.AddAccessRule(new FileSystemAccessRule(TestHarnessSecurity.SystemSid, FileSystemRights.FullControl, AccessControlType.Allow));
+        goodSec.AddAccessRule(new FileSystemAccessRule(InstallSecurityValidator.TrustedInstallerSid, FileSystemRights.FullControl, AccessControlType.Allow));
+        goodSec.AddAccessRule(new FileSystemAccessRule(usersSid, FileSystemRights.ReadAndExecute, AccessControlType.Allow));
+        AssertTrue(
+            InstallSecurityValidator.ValidateWriteSafeAclRules(
+                InstallSecurityValidator.TrustedInstallerSid,
+                goodSec.GetAccessRules(true, true, typeof(SecurityIdentifier)),
+                "pf-dir",
+                out string goodErr),
+            $"Expected good ProgramFiles ACL to pass, got: {goodErr}");
+
+        // 2. Reject non-privileged Write/Modify ACE
+        var badWriteSec = new DirectorySecurity();
+        badWriteSec.AddAccessRule(new FileSystemAccessRule(TestHarnessSecurity.AdminSid, FileSystemRights.FullControl, AccessControlType.Allow));
+        badWriteSec.AddAccessRule(new FileSystemAccessRule(usersSid, FileSystemRights.Modify, AccessControlType.Allow));
+        AssertTrue(
+            !InstallSecurityValidator.ValidateWriteSafeAclRules(
+                TestHarnessSecurity.AdminSid,
+                badWriteSec.GetAccessRules(true, true, typeof(SecurityIdentifier)),
+                "bad-dir",
+                out string badWriteErr) && badWriteErr.Contains("write/modify", StringComparison.OrdinalIgnoreCase),
+            "Users Modify ACE must be rejected");
+
+        // 3. Reject non-privileged owner (e.g., BuiltinUsers)
+        AssertTrue(
+            !InstallSecurityValidator.ValidateWriteSafeAclRules(
+                usersSid,
+                goodSec.GetAccessRules(true, true, typeof(SecurityIdentifier)),
+                "user-owned-dir",
+                out string badOwnerErr) && badOwnerErr.Contains("owner", StringComparison.OrdinalIgnoreCase),
+            "Non-privileged owner must be rejected");
+
+        // 4. Reject temp/portable path when requireProgramFilesPrefix=true
+        string tmp = Path.Combine(Path.GetTempPath(), $"aorus-sec-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            string exe = Path.Combine(tmp, "AorusControl.App.exe");
+            File.WriteAllText(exe, "stub");
+            File.WriteAllText(Path.Combine(tmp, "aorus-watchdog.exe"), "stub");
+            AssertTrue(
+                !InstallSecurityValidator.TryValidateElevatedInstallPath(exe, requireProgramFilesPrefix: true, out string pfErr),
+                "Temp folder must fail canonical ProgramFiles requirement");
+            AssertTrue(pfErr.Contains("AorusControl", StringComparison.OrdinalIgnoreCase), $"Unexpected error: {pfErr}");
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, true); } catch { /* ignore */ }
+        }
+    }
+
+    private static void AppPaths_ResolvesProgramDataStateAndSiblingOnlyWatchdogInRelease()
+    {
+        string tmpRoot = Path.Combine(Path.GetTempPath(), $"aorus-paths-{Guid.NewGuid():N}");
+        string fakePf = Path.Combine(tmpRoot, "ProgramFiles");
+        string fakePfInstall = Path.Combine(fakePf, "AorusControl");
+        string fakePd = Path.Combine(tmpRoot, "ProgramData");
+        string fakeRepo = Path.Combine(tmpRoot, "repo");
+        string fakeAppBin = Path.Combine(fakeRepo, "src", "AorusControl.App", "bin", "Debug", "net8.0-windows");
+        string fakeWdBin = Path.Combine(fakeRepo, "src", "AorusControl.Watchdog", "bin", "Debug", "net8.0-windows");
+        Directory.CreateDirectory(fakePfInstall);
+        Directory.CreateDirectory(fakePd);
+        Directory.CreateDirectory(fakeAppBin);
+        Directory.CreateDirectory(fakeWdBin);
+        try
+        {
+            // Canonical ProgramFiles install routes state/logs to ProgramData\AorusControl\State
+            AssertTrue(AppPaths.IsProgramFilesInstall(fakePfInstall, fakePf), "Must detect ProgramFiles install");
+            string pfSettings = AppPaths.ResolveSettingsPath(fakePfInstall, fakePf, fakePd);
+            string pfLogs = AppPaths.ResolveLogsDirectory(fakePfInstall, fakePf, fakePd);
+            AssertEqual(Path.Combine(fakePd, "AorusControl", "State", "aorus-settings.json"), pfSettings);
+            AssertEqual(Path.Combine(fakePd, "AorusControl", "State", "logs"), pfLogs);
+
+            // Portable/dev folder keeps state/logs alongside binary
+            AssertTrue(!AppPaths.IsProgramFilesInstall(fakeAppBin, fakePf), "Dev bin is not ProgramFiles install");
+            AssertEqual(Path.Combine(fakeAppBin, "aorus-settings.json"), AppPaths.ResolveSettingsPath(fakeAppBin, fakePf, fakePd));
+            AssertEqual(Path.Combine(fakeAppBin, "logs"), AppPaths.ResolveLogsDirectory(fakeAppBin, fakePf, fakePd));
+
+            // Sibling-only watchdog resolution: missing sibling returns null when allowDevTreeFallback=false
+            string devWd = Path.Combine(fakeWdBin, AppPaths.WatchdogExeName);
+            File.WriteAllText(devWd, "wd");
+            AssertEqual<string?>(null, AppPaths.ResolveWatchdogExePath(fakeAppBin, allowDevTreeFallback: false, fakePf),
+                "Release mode must NEVER traverse parent dirs for watchdog");
+            AssertEqual(devWd, AppPaths.ResolveWatchdogExePath(fakeAppBin, allowDevTreeFallback: true, fakePf),
+                "Debug fallback finds dev-tree watchdog");
+
+            // Once sibling exists, both modes pick sibling immediately
+            string sibWd = Path.Combine(fakeAppBin, AppPaths.WatchdogExeName);
+            File.WriteAllText(sibWd, "sib");
+            AssertEqual(sibWd, AppPaths.ResolveWatchdogExePath(fakeAppBin, allowDevTreeFallback: false, fakePf));
+        }
+        finally
+        {
+            try { Directory.Delete(tmpRoot, true); } catch { /* ignore */ }
+        }
+    }
+
+    private static void AutostartTaskService_BuildsCompliantTaskXmlAndRefusesInsecureInstallPath()
+    {
+        string xml = AutostartTaskService.BuildTaskXml(@"C:\Program Files\AorusControl\AorusControl.App.exe", AutostartTaskService.StartMinimizedArg, @"DESKTOP\User");
+        AssertTrue(xml.Contains("<LogonType>InteractiveToken</LogonType>", StringComparison.Ordinal), "Must use InteractiveToken");
+        AssertTrue(xml.Contains("<RunLevel>HighestAvailable</RunLevel>", StringComparison.Ordinal), "Must use HighestAvailable");
+        AssertTrue(xml.Contains("<Delay>PT5S</Delay>", StringComparison.Ordinal), "Must delay PT5S");
+        AssertTrue(xml.Contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>", StringComparison.Ordinal), "Must allow start on battery");
+        AssertTrue(xml.Contains("<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>", StringComparison.Ordinal), "Must not stop on battery");
+        AssertTrue(xml.Contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>", StringComparison.Ordinal), "Must have unlimited ExecutionTimeLimit");
+        AssertTrue(xml.Contains("<Priority>5</Priority>", StringComparison.Ordinal), "Must use Priority 5");
+        AssertTrue(xml.Contains("<Arguments>--start-minimized</Arguments>", StringComparison.Ordinal), "Must pass --start-minimized");
+
+        var runner = new FakeSchtasksRunner();
+        string tmp = Path.Combine(Path.GetTempPath(), $"aorus-as-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            string exe = Path.Combine(tmp, "AorusControl.App.exe");
+            File.WriteAllText(exe, "stub");
+            File.WriteAllText(Path.Combine(tmp, "aorus-watchdog.exe"), "stub");
+
+            // Refuses non-admin
+            var rNonAdmin = AutostartTaskService.Register(exe, true, isAdmin: false, runner, requireProgramFilesPrefix: true);
+            AssertTrue(!rNonAdmin.Success && runner.Calls.Count == 0, "Must refuse non-admin without calling schtasks");
+
+            // Refuses portable/temp folder even as admin
+            var rTemp = AutostartTaskService.Register(exe, true, isAdmin: true, runner, requireProgramFilesPrefix: true);
+            AssertTrue(!rTemp.Success && runner.Calls.Count == 0, "Must refuse user-writable path without calling schtasks");
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, true); } catch { /* ignore */ }
+        }
+    }
+
+    private static void AutostartTaskService_RegistersAndRemovesViaMockSchtasksWhenSecure()
+    {
+        var runner = new FakeSchtasksRunner();
+
+        // Query when absent
+        runner.Handler = _ => (1, "", "ERROR: The system cannot find the file specified.");
+        var qAbsent = AutostartTaskService.QueryStatus(runner);
+        AssertTrue(!qAbsent.IsInstalled, "Absent task should report IsInstalled=false");
+
+        // Query when present with --start-minimized
+        runner.Handler = _ => (0, AutostartTaskService.BuildTaskXml(@"C:\Program Files\AorusControl\AorusControl.App.exe", "--start-minimized"), "");
+        var qPresent = AutostartTaskService.QueryStatus(runner);
+        AssertTrue(qPresent.IsInstalled && qPresent.StartMinimized, "Present minimized task detected");
+
+        // Unregister clean
+        runner.Calls.Clear();
+        runner.Handler = _ => (0, "SUCCESS: The scheduled task was deleted.", "");
+        var unregOk = AutostartTaskService.Unregister(isAdmin: true, runner);
+        AssertTrue(unregOk.Success && runner.Calls.Count == 1 && runner.Calls[0].Contains("/Delete", StringComparison.Ordinal), "Unregister invokes /Delete");
+
+        // Unregister when already absent is treated as success
+        runner.Handler = _ => (1, "", "ERROR: The system cannot find the file specified.");
+        var unregMissing = AutostartTaskService.Unregister(isAdmin: true, runner);
+        AssertTrue(unregMissing.Success, "Missing task unregister succeeds idempotently");
+
+        // Non-admin unregister refused without calling schtasks
+        runner.Calls.Clear();
+        var unregNoAdmin = AutostartTaskService.Unregister(isAdmin: false, runner);
+        AssertTrue(!unregNoAdmin.Success && runner.Calls.Count == 0, "Non-admin unregister refused");
+    }
+
+    private static void BootPlanRecoveryService_ScrubsStrandedClampCapsWithoutActivatingAndRestoresActiveManagedPlan()
+    {
+        Guid managed = Guid.NewGuid();
+        Guid basePlan = Guid.NewGuid();
+        var settings = AppSettingsV2.CreateDefault() with
+        {
+            Stage7 = new Stage7BootRecoverySettings
+            {
+                ManagedPlanGuid = managed.ToString(),
+                LastKnownNormalAcCaps = new CpuFreqCapProfile(2800, 3600),
+                LastKnownNormalDcCaps = new CpuFreqCapProfile(2200, 2800)
+            }
+        };
+
+        var ops = new FakeBootPlanRecoveryOps
+        {
+            ManagedGuid = managed,
+            ActiveGuid = managed,
+            ActiveName = "AorusControl",
+            FallbackGuid = basePlan,
+            AcCaps = new CpuFreqCapProfile(2000, 2400), // stranded Hard clamp
+            DcCaps = new CpuFreqCapProfile(1800, 2200)  // stranded lower than normal DC
+        };
+
+        BootPlanRecoveryResult res = BootPlanRecoveryService.RecoverIfNeeded(settings, isAdmin: true, ops);
+        AssertTrue(res.Ran && res.RecoveredCaps && res.RestoredActivePlan && !res.HadFailure, $"Expected full recovery, got: {res.Summary}");
+        AssertEqual(2800, ops.AcCaps.ProcFreqMaxMHz);
+        AssertEqual(3600, ops.AcCaps.ProcFreqMax1MHz);
+        AssertEqual(2200, ops.DcCaps.ProcFreqMaxMHz);
+        AssertEqual(2800, ops.DcCaps.ProcFreqMax1MHz);
+        AssertEqual(basePlan, ops.ActiveGuid);
+        AssertTrue(ops.Calls.Contains("WRITE_NOACT:AC:2800/3600"), "Must scrub AC caps non-activating");
+        AssertTrue(ops.Calls.Contains("WRITE_NOACT:DC:2200/2800"), "Must scrub DC caps non-activating");
+        AssertTrue(ops.Calls.Contains($"RESTORE_PLAN:{basePlan}"), "Must restore active plan from stranded managed scheme");
+    }
+
+    private static void DeferredAutoArmController_Waits3ValidTicksTimesOutAt60sAndRespectsBootLoopBreaker()
+    {
+        var t0 = new DateTime(2026, 12, 23, 0, 0, 0, DateTimeKind.Utc);
+
+        // 1. Waits 3 consecutive valid EC ticks (resets on invalid tick), then arms
+        var c1 = new DeferredAutoArmController(enabled: true, isAdmin: true, bootLoopBreakerTripped: false, requiredValidTicks: 3, timeoutSec: 60.0);
+        AssertTrue(!c1.EvaluateTick(t0, true, 52, 43, false).ShouldArmNow, "Tick 1/3");
+        AssertTrue(!c1.EvaluateTick(t0.AddSeconds(1), true, 52, 43, false).ShouldArmNow, "Tick 2/3");
+        AssertTrue(!c1.EvaluateTick(t0.AddSeconds(2), false, null, null, false).ShouldArmNow, "Invalid tick resets counter");
+        AssertTrue(!c1.EvaluateTick(t0.AddSeconds(3), true, 53, null, true).ShouldArmNow, "Sleeping GPU counts valid (1/3)");
+        AssertTrue(!c1.EvaluateTick(t0.AddSeconds(4), true, 53, null, true).ShouldArmNow, "Tick 2/3");
+        var stepArm = c1.EvaluateTick(t0.AddSeconds(5), true, 53, null, true);
+        AssertTrue(stepArm.ShouldArmNow && stepArm.ValidTicks == 3, "Tick 3/3 must signal ShouldArmNow");
+
+        c1.MarkArmed(t0.AddSeconds(5));
+        AssertTrue(!c1.ShouldClearBootLoopCounter(t0.AddSeconds(60), true, false, 120.0), "Not yet 120s healthy");
+        AssertTrue(!c1.ShouldClearBootLoopCounter(t0.AddSeconds(130), true, true, 120.0), "Fault blocks counter clear");
+        AssertTrue(c1.ShouldClearBootLoopCounter(t0.AddSeconds(130), true, false, 120.0), "Healthy >=120s clears counter");
+
+        // 2. Times out at 60 s if sensors never stabilize
+        var cTimeout = new DeferredAutoArmController(enabled: true, isAdmin: true, bootLoopBreakerTripped: false, requiredValidTicks: 3, timeoutSec: 60.0);
+        AssertTrue(!cTimeout.EvaluateTick(t0, false, null, null, false).ShouldArmNow, "Start timeout clock");
+        var timed = cTimeout.EvaluateTick(t0.AddSeconds(61), false, null, null, false);
+        AssertEqual(DeferredAutoArmState.TimedOut, timed.State);
+        AssertTrue(!timed.ShouldArmNow, "Timed-out must not arm");
+
+        // 3. Respects boot-loop breaker
+        var cBreaker = new DeferredAutoArmController(enabled: true, isAdmin: true, bootLoopBreakerTripped: true);
+        AssertEqual(DeferredAutoArmState.BlockedByBootLoop, cBreaker.State);
+        AssertTrue(!cBreaker.EvaluateTick(t0, true, 55, 45, false).ShouldArmNow, "Breaker blocks auto-arm");
+        cBreaker.ResetBreaker();
+        AssertTrue(!cBreaker.BootLoopBreakerTripped, "ResetBreaker clears breaker flag");
+    }
+
+    private static void AppSettingsV2_Stage7SettingsRoundtripAndIsolatedSavePreservesProfile()
+    {
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"aorus-7b-s7-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            string path = Path.Combine(tmpDir, "aorus-settings.json");
+            var initial = AppSettingsV2.CreateDefault() with { SelectedPowerProfile = PowerProfileId.Cool, FixedFanDuty = 165 };
+            AppSettingsStore.SaveV2(initial, path);
+
+            AppSettingsStore.SaveStage7SettingsOnly(s => s with
+            {
+                AutostartEnabled = true,
+                StartMinimizedToTray = true,
+                AutoArmGovernorOnLaunch = true,
+                ConsecutiveUncleanAutoArmBoots = -3, // should sanitize to 0
+                BootLoopBreakerTripped = false,
+                ManagedPlanGuid = "c0ebc41e-ebb7-43b9-b063-abc1ff879221",
+                LastBootRecoverySummary = "Scrubbed test"
+            }, path);
+
+            AppSettingsV2 reloaded = AppSettingsStore.LoadV2(path);
+            AssertEqual(PowerProfileId.Cool, reloaded.SelectedPowerProfile, "Isolated Stage7 save must preserve SelectedPowerProfile");
+            AssertEqual(165, reloaded.FixedFanDuty, "Isolated Stage7 save must preserve FixedFanDuty");
+            AssertTrue(reloaded.Stage7.AutostartEnabled, "AutostartEnabled persisted");
+            AssertTrue(reloaded.Stage7.AutoArmGovernorOnLaunch, "AutoArmGovernorOnLaunch persisted");
+            AssertEqual(0, reloaded.Stage7.ConsecutiveUncleanAutoArmBoots, "Negative counter sanitized to 0");
+            AssertTrue(!reloaded.GovernorActionsArmed, "GovernorActionsArmed must NEVER persist true");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, true); } catch { /* ignore */ }
+        }
+    }
+
+    private static void BootPlanRecoveryService_SkipsNonAdminAndNoOpsWhenCapsNormal()
+    {
+        Guid managed = Guid.NewGuid();
+        var settings = AppSettingsV2.CreateDefault() with
+        {
+            Stage7 = new Stage7BootRecoverySettings
+            {
+                ManagedPlanGuid = managed.ToString(),
+                LastKnownNormalAcCaps = new CpuFreqCapProfile(2800, 3600),
+                LastKnownNormalDcCaps = new CpuFreqCapProfile(2200, 2800)
+            }
+        };
+
+        var ops = new FakeBootPlanRecoveryOps
+        {
+            ManagedGuid = managed,
+            ActiveGuid = WindowsPowerController.BalancedPlanGuid,
+            AcCaps = new CpuFreqCapProfile(2800, 3600),
+            DcCaps = new CpuFreqCapProfile(2200, 2800)
+        };
+
+        var nonAdmin = BootPlanRecoveryService.RecoverIfNeeded(settings, isAdmin: false, ops);
+        AssertTrue(!nonAdmin.Ran && ops.Calls.Count == 0, "Non-admin must skip recovery cleanly");
+
+        var clean = BootPlanRecoveryService.RecoverIfNeeded(settings, isAdmin: true, ops);
+        AssertTrue(clean.Ran && !clean.RecoveredCaps && !clean.RestoredActivePlan && !clean.HadFailure && ops.Calls.Count == 0,
+            "Healthy inactive managed plan must be a strict no-op with zero writes");
     }
 }

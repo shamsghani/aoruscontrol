@@ -73,6 +73,7 @@ public sealed class ThermalSafetyViewModel : ObservableObject
     // Sim Input
     private bool _simEnabled;
     private string _simStatusText = "OFF (live hardware sensors)";
+    private string _autoArmNoteText = "OFF on every launch · Admin-only · Never persisted";
 
     public ObservableCollection<ValidationStatusRowVm> ValidationRows { get; } = [];
 
@@ -117,6 +118,14 @@ public sealed class ThermalSafetyViewModel : ObservableObject
 
     public bool SimEnabled { get => _simEnabled; set => SetProperty(ref _simEnabled, value); }
     public string SimStatusText { get => _simStatusText; set => SetProperty(ref _simStatusText, value); }
+    public string AutoArmNoteText { get => _autoArmNoteText; set => SetProperty(ref _autoArmNoteText, value); }
+
+    public void UpdateAutoArmNote(string? statusText)
+    {
+        AutoArmNoteText = string.IsNullOrWhiteSpace(statusText)
+            ? "OFF on every launch · Admin-only · Never persisted"
+            : statusText;
+    }
 
     public ICommand ToggleArmCommand { get; }
     public ICommand ApplyThresholdsCommand { get; }

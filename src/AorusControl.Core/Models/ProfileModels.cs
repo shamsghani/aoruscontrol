@@ -329,6 +329,28 @@ public sealed record Stage7BootRecoverySettings
     public CpuFreqCapProfile? LastKnownNormalAcCaps { get; init; }
     public CpuFreqCapProfile? LastKnownNormalDcCaps { get; init; }
     public bool AutostartDecisionPending { get; init; } = true;
+    public bool AutostartEnabled { get; init; } = false;
+    public bool StartMinimizedToTray { get; init; } = true;
+    public bool AutoArmGovernorOnLaunch { get; init; } = false;
+    public int ConsecutiveUncleanAutoArmBoots { get; init; } = 0;
+    public bool BootLoopBreakerTripped { get; init; } = false;
+    public string? LastBootRecoverySummary { get; init; }
+
+    public Stage7BootRecoverySettings Sanitize()
+    {
+        CpuFreqCapProfile? safeAc = LastKnownNormalAcCaps != null
+            ? ProfileCatalog.SanitizeProfileCpuCaps(LastKnownNormalAcCaps, new CpuFreqCapProfile(2800, 3600))
+            : null;
+        CpuFreqCapProfile? safeDc = LastKnownNormalDcCaps != null
+            ? ProfileCatalog.SanitizeProfileCpuCaps(LastKnownNormalDcCaps, new CpuFreqCapProfile(2200, 2800))
+            : null;
+        return this with
+        {
+            LastKnownNormalAcCaps = safeAc,
+            LastKnownNormalDcCaps = safeDc,
+            ConsecutiveUncleanAutoArmBoots = Math.Max(0, ConsecutiveUncleanAutoArmBoots)
+        };
+    }
 }
 
 public sealed record AppSettingsV2
@@ -411,7 +433,7 @@ public sealed record AppSettingsV2
         HotkeyBindingSettings safeHotkey = MarkEventHotkey != null && HotkeyValidator.Validate(MarkEventHotkey).IsValid
             ? MarkEventHotkey
             : HotkeyBindingSettings.CreateDefault();
-        Stage7BootRecoverySettings safeStage7 = Stage7 ?? new Stage7BootRecoverySettings();
+        Stage7BootRecoverySettings safeStage7 = (Stage7 ?? new Stage7BootRecoverySettings()).Sanitize();
 
         return this with
         {

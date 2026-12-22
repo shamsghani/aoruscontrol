@@ -244,5 +244,101 @@
                 </Border>
             </StackPanel>
         </Border>
+
+        <!-- Row 3: 05.4 Startup, Zero-UAC Autostart & Boot Recovery (Stage 7b) -->
+        <Border Style="{StaticResource BpCardBorder}" Padding="12" Margin="0,12,0,0">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,8">
+                    <Border DockPanel.Dock="Right" BorderThickness="1" Padding="6,2">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="{StaticResource BpWarnBgBrush}" />
+                                <Setter Property="BorderBrush" Value="{StaticResource BpWarnBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsInstallPathSecure}" Value="True">
+                                        <Setter Property="Background" Value="{StaticResource BpOkBgBrush}" />
+                                        <Setter Property="BorderBrush" Value="{StaticResource BpOkBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <TextBlock Text="{Binding InstallPathBadgeText}" FontSize="9" FontWeight="Bold">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource BpMonoText}">
+                                    <Setter Property="Foreground" Value="{StaticResource BpWarnBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsInstallPathSecure}" Value="True">
+                                            <Setter Property="Foreground" Value="{StaticResource BpOkBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Border>
+                    <TextBlock Text="05.4 // STARTUP, AUTOSTART &amp; BOOT RECOVERY" Style="{StaticResource BpSectionHeader}" Foreground="{StaticResource BpCobaltBrush}" VerticalAlignment="Center" />
+                </DockPanel>
+
+                <TextBlock Text="{Binding InstallSecurityMessage}" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="9" TextWrapping="Wrap" Margin="0,0,0,8" />
+
+                <Grid Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Elevated Autostart Task -->
+                    <Border Grid.Column="0" Background="{StaticResource BpPaperBrush}" BorderBrush="{StaticResource BpGridLineBrush}" BorderThickness="1" Padding="8,7">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,4">
+                                <CheckBox DockPanel.Dock="Right" Content="Start minimized" IsChecked="{Binding StartMinimizedChecked, Mode=TwoWay}"
+                                          IsEnabled="{Binding CanWriteHardware}" FontFamily="Cascadia Mono, Consolas" FontSize="9" VerticalAlignment="Center" />
+                                <TextBlock Text="TASK SCHEDULER (ZERO-UAC)" Style="{StaticResource BpMonoText}" FontSize="9" FontWeight="Bold" Foreground="{StaticResource BpCobaltBrush}" VerticalAlignment="Center" />
+                            </DockPanel>
+                            <TextBlock Text="{Binding AutostartStatusText}" Style="{StaticResource BpMonoText}" FontSize="9.5" TextWrapping="Wrap" Margin="0,0,0,6" />
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="Enable Autostart" Style="{StaticResource BpPrimaryButton}" Command="{Binding EnableAutostartCommand}"
+                                        IsEnabled="{Binding CanEnableAutostart}" Padding="9,3" FontSize="9.5" Margin="0,0,6,0" />
+                                <Button Content="Disable" Style="{StaticResource BpSecondaryButton}" Command="{Binding DisableAutostartCommand}"
+                                        IsEnabled="{Binding CanDisableAutostart}" Padding="9,3" FontSize="9.5" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Deferred Opt-In Auto-Arm -->
+                    <Border Grid.Column="2" Background="{StaticResource BpPaperBrush}" BorderBrush="{StaticResource BpGridLineBrush}" BorderThickness="1" Padding="8,7">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,4">
+                                <Button DockPanel.Dock="Right" Content="Reset Breaker" Style="{StaticResource BpDangerButton}" Command="{Binding ResetBootLoopBreakerCommand}"
+                                        Visibility="{Binding BootLoopBreakerTripped, Converter={StaticResource BoolToVis}}"
+                                        IsEnabled="{Binding CanWriteHardware}" Padding="7,2" FontSize="9" />
+                                <CheckBox Content="Auto-arm governor on launch (opt-in)" IsChecked="{Binding AutoArmOnLaunchChecked, Mode=TwoWay}"
+                                          IsEnabled="{Binding CanWriteHardware}" FontFamily="Cascadia Mono, Consolas" FontSize="9.5" FontWeight="Bold" VerticalAlignment="Center" />
+                            </DockPanel>
+                            <TextBlock Text="{Binding AutoArmStatusText}" FontSize="9.5" TextWrapping="Wrap">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource BpMonoText}">
+                                        <Setter Property="Foreground" Value="{StaticResource BpInkMutedBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding BootLoopBreakerTripped}" Value="True">
+                                                <Setter Property="Foreground" Value="{StaticResource BpFaultBrush}" />
+                                                <Setter Property="FontWeight" Value="Bold" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <TextBlock Text="Waits >=3 valid EC ticks (60 s timeout); trips breaker after 2 unclean auto-armed boots." Style="{StaticResource BpUiText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="8.5" TextWrapping="Wrap" Margin="0,4,0,0" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <Border Background="{StaticResource BpPaperBrush}" BorderBrush="{StaticResource BpGridLineBrush}" BorderThickness="1" Padding="8,5">
+                    <TextBlock Style="{StaticResource BpMonoText}" FontSize="9" TextWrapping="Wrap">
+                        <Run FontWeight="Bold" Foreground="{StaticResource BpCobaltBrush}" Text="BOOT PLAN RECOVERY: " /><Run Text="{Binding BootRecoveryStatusText, Mode=OneWay}" />
+                    </TextBlock>
+                </Border>
+            </StackPanel>
+        </Border>
     </StackPanel>
 </UserControl>

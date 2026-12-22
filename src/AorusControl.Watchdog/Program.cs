@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using AorusControl.Core.Hardware;
 using AorusControl.Core.Models;
@@ -9,6 +10,9 @@ namespace AorusControl.Watchdog;
 
 internal static class Program
 {
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetProcessShutdownParameters(uint dwLevel, uint dwFlags);
+
     public static int Main(string[] args)
     {
         if (args.Length == 0 || args.Any(a => a is "--help" or "-h"))
@@ -55,6 +59,10 @@ internal static class Program
             PrintHelp();
             return 2;
         }
+
+        // Shutdown after AorusControl.App (0x300) so the app has time to exit cleanly
+        // and restore overrides before the watchdog tears down during OS shutdown.
+        _ = SetProcessShutdownParameters(0x200, 0);
 
         bool hasExplicitLog = !string.IsNullOrWhiteSpace(logPath);
         string resolvedLog = hasExplicitLog

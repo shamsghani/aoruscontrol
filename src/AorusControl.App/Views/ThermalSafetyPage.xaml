@@ -90,7 +90,7 @@
                     <TextBlock Style="{StaticResource BpMonoText}" FontSize="10" Foreground="{StaticResource BpInkMutedBrush}">
                         <Run FontWeight="Bold" Foreground="{StaticResource BpInkBrush}" Text="GPU Trend: " /><Run Text="{Binding GpuTrendText, Mode=OneWay}" />
                     </TextBlock>
-                    <TextBlock Style="{StaticResource BpMonoText}" FontSize="10" Foreground="{StaticResource BpInkMutedBrush}" HorizontalAlignment="Right" Text="OFF on every launch · Admin-only · Never persisted" />
+                    <TextBlock Style="{StaticResource BpMonoText}" FontSize="9.5" Foreground="{StaticResource BpInkMutedBrush}" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" Text="{Binding AutoArmNoteText}" />
                 </UniformGrid>
             </StackPanel>
         </Border>

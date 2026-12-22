@@ -20,6 +20,12 @@ public sealed class PowerBatteryViewModel : ObservableObject
     private readonly Action<bool> _onSetAutoReclaim;
     private readonly Action<int, int, int, int> _onApplyCpuCaps;
     private readonly Action _onProbeClocks;
+    private readonly Action _onEnableAutostart;
+    private readonly Action _onDisableAutostart;
+    private readonly Action<bool> _onSetStartMinimized;
+    private readonly Action<bool> _onSetAutoArmOnLaunch;
+    private readonly Action _onResetBootLoopBreaker;
+    private bool _suppressStage7bCallbacks;
 
     private bool _isAdmin;
     private bool _isGovernorArmed;
@@ -69,9 +75,21 @@ public sealed class PowerBatteryViewModel : ObservableObject
     private bool _hasCapsValidationError;
     private bool _hasExternalPlanDrift;
 
+    // 05.4 Startup, Zero-UAC Autostart & Boot Recovery (Stage 7b)
+    private bool _isInstallPathSecure;
+    private string _installPathBadgeText = "PORTABLE / LOCKED";
+    private string _installSecurityMessage = "Checking install path ACL...";
+    private bool _autostartTaskInstalled;
+    private string _autostartStatusText = "Checking Task Scheduler...";
+    private bool _startMinimizedChecked = true;
+    private bool _autoArmOnLaunchChecked;
+    private bool _bootLoopBreakerTripped;
+    private string _autoArmStatusText = "Auto-arm OFF (manual arm required each launch).";
+    private string _bootRecoveryStatusText = "Pending startup check...";
+
     public ObservableCollection<string> BasePlanOptions { get; } = [];
 
-    public bool IsAdmin { get => _isAdmin; set { if (SetProperty(ref _isAdmin, value)) { OnPropertyChanged(nameof(CanWriteHardware)); OnPropertyChanged(nameof(CanTogglePlan)); OnPropertyChanged(nameof(CanReclonePlan)); } } }
+    public bool IsAdmin { get => _isAdmin; set { if (SetProperty(ref _isAdmin, value)) { OnPropertyChanged(nameof(CanWriteHardware)); OnPropertyChanged(nameof(CanTogglePlan)); OnPropertyChanged(nameof(CanReclonePlan)); OnPropertyChanged(nameof(CanEnableAutostart)); OnPropertyChanged(nameof(CanDisableAutostart)); } } }
     public bool CanWriteHardware => IsAdmin;
     public bool IsGovernorArmed { get => _isGovernorArmed; set { if (SetProperty(ref _isGovernorArmed, value)) { OnPropertyChanged(nameof(CanTogglePlan)); OnPropertyChanged(nameof(CanReclonePlan)); } } }
     public bool ManagingPlan { get => _managingPlan; set { if (SetProperty(ref _managingPlan, value)) OnPropertyChanged(nameof(ManagePlanButtonText)); } }
@@ -136,6 +154,39 @@ public sealed class PowerBatteryViewModel : ObservableObject
     public bool HasCapsValidationError { get => _hasCapsValidationError; set => SetProperty(ref _hasCapsValidationError, value); }
     public bool HasExternalPlanDrift { get => _hasExternalPlanDrift; set => SetProperty(ref _hasExternalPlanDrift, value); }
 
+    public bool IsInstallPathSecure { get => _isInstallPathSecure; set { if (SetProperty(ref _isInstallPathSecure, value)) OnPropertyChanged(nameof(CanEnableAutostart)); } }
+    public bool CanEnableAutostart => IsAdmin && IsInstallPathSecure;
+    public bool CanDisableAutostart => IsAdmin;
+    public string InstallPathBadgeText { get => _installPathBadgeText; set => SetProperty(ref _installPathBadgeText, value); }
+    public string InstallSecurityMessage { get => _installSecurityMessage; set => SetProperty(ref _installSecurityMessage, value); }
+    public bool AutostartTaskInstalled { get => _autostartTaskInstalled; set => SetProperty(ref _autostartTaskInstalled, value); }
+    public string AutostartStatusText { get => _autostartStatusText; set => SetProperty(ref _autostartStatusText, value); }
+    public bool StartMinimizedChecked
+    {
+        get => _startMinimizedChecked;
+        set
+        {
+            if (SetProperty(ref _startMinimizedChecked, value) && !_suppressStage7bCallbacks)
+                _onSetStartMinimized(value);
+        }
+    }
+    public bool AutoArmOnLaunchChecked
+    {
+        get => _autoArmOnLaunchChecked;
+        set
+        {
+            if (SetProperty(ref _autoArmOnLaunchChecked, value) && !_suppressStage7bCallbacks)
+                _onSetAutoArmOnLaunch(value);
+        }
+    }
+    public bool BootLoopBreakerTripped { get => _bootLoopBreakerTripped; set => SetProperty(ref _bootLoopBreakerTripped, value); }
+    public string AutoArmStatusText { get => _autoArmStatusText; set => SetProperty(ref _autoArmStatusText, value); }
+    public string BootRecoveryStatusText { get => _bootRecoveryStatusText; set => SetProperty(ref _bootRecoveryStatusText, value); }
+
+    public ICommand EnableAutostartCommand { get; }
+    public ICommand DisableAutostartCommand { get; }
+    public ICommand ResetBootLoopBreakerCommand { get; }
+
     public ICommand SetHealth60Command { get; }
     public ICommand SetBalanced80Command { get; }
     public ICommand SetFull100Command { get; }
@@ -154,7 +205,12 @@ public sealed class PowerBatteryViewModel : ObservableObject
         Action<bool> onSetAutoReclaim,
         Action<int, int, int, int> onApplyCpuCaps,
         Action onProbeClocks,
-        Action? onReclaimPlan = null)
+        Action? onReclaimPlan = null,
+        Action? onEnableAutostart = null,
+        Action? onDisableAutostart = null,
+        Action<bool>? onSetStartMinimized = null,
+        Action<bool>? onSetAutoArmOnLaunch = null,
+        Action? onResetBootLoopBreaker = null)
     {
         _onSetChargeLimit = onSetChargeLimit;
         _onToggleManagedPlan = onToggleManagedPlan;
@@ -164,6 +220,11 @@ public sealed class PowerBatteryViewModel : ObservableObject
         _onSetAutoReclaim = onSetAutoReclaim;
         _onApplyCpuCaps = onApplyCpuCaps;
         _onProbeClocks = onProbeClocks;
+        _onEnableAutostart = onEnableAutostart ?? (() => { });
+        _onDisableAutostart = onDisableAutostart ?? (() => { });
+        _onSetStartMinimized = onSetStartMinimized ?? (_ => { });
+        _onSetAutoArmOnLaunch = onSetAutoArmOnLaunch ?? (_ => { });
+        _onResetBootLoopBreaker = onResetBootLoopBreaker ?? (() => { });
 
         SetHealth60Command = new RelayCommand(() => _onSetChargeLimit(60));
         SetBalanced80Command = new RelayCommand(() => _onSetChargeLimit(80));
@@ -174,6 +235,40 @@ public sealed class PowerBatteryViewModel : ObservableObject
         ReclaimPlanCommand = new RelayCommand(_onReclaimPlan);
         ApplyCapsCommand = new RelayCommand(SubmitCapsFromUi);
         ProbeClocksCommand = new RelayCommand(_onProbeClocks);
+        EnableAutostartCommand = new RelayCommand(_onEnableAutostart);
+        DisableAutostartCommand = new RelayCommand(_onDisableAutostart);
+        ResetBootLoopBreakerCommand = new RelayCommand(_onResetBootLoopBreaker);
+    }
+
+    public void UpdateStage7bState(
+        bool isInstallPathSecure,
+        string installSecurityMessage,
+        bool autostartInstalled,
+        string autostartStatusText,
+        bool startMinimized,
+        bool autoArmOnLaunch,
+        bool bootLoopBreakerTripped,
+        string autoArmStatusText,
+        string bootRecoveryStatusText)
+    {
+        _suppressStage7bCallbacks = true;
+        try
+        {
+            IsInstallPathSecure = isInstallPathSecure;
+            InstallPathBadgeText = isInstallPathSecure ? "SECURE %PROGRAMFILES%" : "PORTABLE / LOCKED";
+            InstallSecurityMessage = installSecurityMessage;
+            AutostartTaskInstalled = autostartInstalled;
+            AutostartStatusText = autostartStatusText;
+            StartMinimizedChecked = startMinimized;
+            AutoArmOnLaunchChecked = autoArmOnLaunch;
+            BootLoopBreakerTripped = bootLoopBreakerTripped;
+            AutoArmStatusText = autoArmStatusText;
+            BootRecoveryStatusText = bootRecoveryStatusText;
+        }
+        finally
+        {
+            _suppressStage7bCallbacks = false;
+        }
     }
 
     public void SetBasePlanOptions(IReadOnlyList<string> names, string preferred)

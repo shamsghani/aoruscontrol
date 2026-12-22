@@ -12,5 +12,18 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\AorusControl.Core\AorusControl.Core.csproj" />
+    <ProjectReference Include="..\AorusControl.Watchdog\AorusControl.Watchdog.csproj" ReferenceOutputAssembly="false" Private="false" />
   </ItemGroup>
+  <Target Name="CopyWatchdogSibling" AfterTargets="Build">
+    <PropertyGroup>
+      <WatchdogOutDir>..\AorusControl.Watchdog\bin\$(Configuration)\$(TargetFramework)\</WatchdogOutDir>
+    </PropertyGroup>
+    <ItemGroup>
+      <WatchdogSiblingFiles Include="$(WatchdogOutDir)aorus-watchdog.exe" Condition="Exists('$(WatchdogOutDir)aorus-watchdog.exe')" />
+      <WatchdogSiblingFiles Include="$(WatchdogOutDir)aorus-watchdog.dll" Condition="Exists('$(WatchdogOutDir)aorus-watchdog.dll')" />
+      <WatchdogSiblingFiles Include="$(WatchdogOutDir)aorus-watchdog.runtimeconfig.json" Condition="Exists('$(WatchdogOutDir)aorus-watchdog.runtimeconfig.json')" />
+      <WatchdogSiblingFiles Include="$(WatchdogOutDir)aorus-watchdog.deps.json" Condition="Exists('$(WatchdogOutDir)aorus-watchdog.deps.json')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(WatchdogSiblingFiles)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

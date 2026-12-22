@@ -14,7 +14,7 @@ namespace AorusControl.Core.Services;
 /// </summary>
 public static class AppSettingsStore
 {
-    public static string DefaultPath => Path.Combine(AppContext.BaseDirectory, "aorus-settings.json");
+    public static string DefaultPath => AppPaths.ResolveSettingsPath();
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -128,6 +128,18 @@ public static class AppSettingsStore
         string target = string.IsNullOrWhiteSpace(path) ? DefaultPath : path;
         AppSettingsV2 existing = LoadV2(target);
         SaveV2(existing with { MarkEventHotkey = binding }, target);
+    }
+
+    public static void SaveStage7SettingsOnly(
+        Func<Stage7BootRecoverySettings, Stage7BootRecoverySettings> updater,
+        string? path = null)
+    {
+        ArgumentNullException.ThrowIfNull(updater);
+        string target = string.IsNullOrWhiteSpace(path) ? DefaultPath : path;
+        AppSettingsV2 existing = LoadV2(target);
+        Stage7BootRecoverySettings current = (existing.Stage7 ?? new Stage7BootRecoverySettings()).Sanitize();
+        Stage7BootRecoverySettings updated = updater(current).Sanitize();
+        SaveV2(existing with { Stage7 = updated }, target);
     }
 
     public static CpuCapConfig Load(string? path = null) => LoadV2(path).ToLegacyCpuCapConfig();

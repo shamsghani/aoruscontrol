@@ -466,6 +466,45 @@ public sealed class WindowsPowerController
         return (acRes, dcRes);
     }
 
+    /// <summary>
+    /// Writes PROCFREQMAX / PROCFREQMAX1 values to a power scheme and verifies read-back
+    /// WITHOUT activating the scheme. Used by BootPlanRecoveryService to scrub stranded
+    /// clamp caps even when another plan is currently active.
+    /// </summary>
+    public CpuCapApplyResult WriteFrequencyCapsWithoutActivating(Guid planGuid, bool onAc, CpuFreqCapProfile caps)
+    {
+        uint req0 = (uint)Math.Max(0, caps.ProcFreqMaxMHz);
+        uint req1 = (uint)Math.Max(0, caps.ProcFreqMax1MHz);
+
+        Guid sub = SubProcessor;
+        Guid g0 = ProcFreqMaxGuid;
+        Guid g1 = ProcFreqMax1Guid;
+
+        uint w0 = onAc
+            ? PowerWriteACValueIndex(IntPtr.Zero, ref planGuid, ref sub, ref g0, req0)
+            : PowerWriteDCValueIndex(IntPtr.Zero, ref planGuid, ref sub, ref g0, req0);
+        uint w1 = onAc
+            ? PowerWriteACValueIndex(IntPtr.Zero, ref planGuid, ref sub, ref g1, req1)
+            : PowerWriteDCValueIndex(IntPtr.Zero, ref planGuid, ref sub, ref g1, req1);
+
+        if (w0 != 0 || w1 != 0)
+        {
+            return new CpuCapApplyResult(
+                false, false, onAc, (int)req0, (int)req1, null, null, planGuid,
+                $"PowerWrite (non-activating) failed (PROCFREQMAX rc={w0}, PROCFREQMAX1 rc={w1})");
+        }
+
+        int? act0 = ReadCapValue(planGuid, ProcFreqMaxGuid, onAc);
+        int? act1 = ReadCapValue(planGuid, ProcFreqMax1Guid, onAc);
+        bool verified = act0 == (int)req0 && act1 == (int)req1;
+        string src = onAc ? "AC" : "DC";
+        string msg = verified
+            ? $"Verified {src} caps (non-activating) on {planGuid}: PROCFREQMAX={act0} MHz, PROCFREQMAX1={act1} MHz"
+            : $"Read-back mismatch ({src}, non-activating): requested {req0}/{req1}, got {act0?.ToString() ?? "--"}/{act1?.ToString() ?? "--"}";
+
+        return new CpuCapApplyResult(true, verified, onAc, (int)req0, (int)req1, act0, act1, planGuid, msg);
+    }
+
     public static bool RestorePlan(Guid originalPlanGuid, out string message)
     {
         if (originalPlanGuid == Guid.Empty)

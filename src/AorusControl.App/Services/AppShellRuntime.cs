@@ -38,6 +38,9 @@ public sealed class AppShellRuntime : IDisposable
     private readonly ThermalGuard _thermalGuard = new();
     private readonly TestSessionGuardController _testSession = new();
     private readonly AcBatteryDrainTracker _acDrainTracker = new();
+    private readonly DeferredAutoArmController _autoArm;
+    private bool _autoArmBootCounterIncremented;
+    private bool _autoArmHealthyResetDone;
     private readonly SemaphoreSlim _clockProbeLock = new(1, 1);
     private readonly Queue<DateTime> _recentReclaimUtc = new();
     private readonly List<string> _recentEventMarks = [];
@@ -114,6 +117,16 @@ public sealed class AppShellRuntime : IDisposable
     public string? HotkeyStatusMessage => _hotkeyStatusMessage;
     public EffectiveThermalGuardConfig EffectiveGuardConfig { get; private set; } = ThermalGuardTierResolver.Resolve(new ThermalGuardSettings(), armedProtectionActive: false);
     public bool ArmedProtectionActive { get; private set; }
+    public bool IsInstallPathSecure { get; private set; }
+    public string InstallSecurityMessage { get; private set; } = string.Empty;
+    public bool AutostartTaskInstalled { get; private set; }
+    public string AutostartStatusText { get; private set; } = "Checking Task Scheduler...";
+    public bool AutostartStartMinimized { get; private set; } = true;
+    public bool AutoArmOnLaunchEnabled { get; private set; }
+    public bool BootLoopBreakerTripped { get; private set; }
+    public string AutoArmStatusText => _autoArm.StatusText;
+    public BootPlanRecoveryResult? LastBootRecoveryResult { get; private set; }
+    public string BootRecoveryStatusText { get; private set; } = "Pending startup check...";
     public IReadOnlyList<string> RecentEventMarks => _recentEventMarks;
     public LogFolderStats? LastLogStats { get; private set; }
     public ForensicsSnapshot? LastForensics { get; private set; }
@@ -224,6 +237,25 @@ public sealed class AppShellRuntime : IDisposable
 
         AppSettingsV2 settings = AppSettingsStore.LoadV2();
         _currentHotkeyBinding = settings.MarkEventHotkey;
+        Stage7BootRecoverySettings s7 = (settings.Stage7 ?? new Stage7BootRecoverySettings()).Sanitize();
+        AutostartStartMinimized = s7.StartMinimizedToTray;
+        AutoArmOnLaunchEnabled = s7.AutoArmGovernorOnLaunch;
+        BootLoopBreakerTripped = s7.BootLoopBreakerTripped || s7.ConsecutiveUncleanAutoArmBoots >= 2;
+        if (!string.IsNullOrWhiteSpace(s7.LastBootRecoverySummary))
+            BootRecoveryStatusText = s7.LastBootRecoverySummary!;
+
+        string exePath = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "AorusControl.App.exe");
+        IsInstallPathSecure = InstallSecurityValidator.TryValidateElevatedInstallPath(
+            exePath, requireProgramFilesPrefix: true, out string secErr);
+        InstallSecurityMessage = IsInstallPathSecure
+            ? $"Secure %ProgramFiles% install verified ({Path.GetDirectoryName(exePath)})."
+            : secErr;
+
+        _autoArm = new DeferredAutoArmController(
+            enabled: AutoArmOnLaunchEnabled,
+            isAdmin: IsAdmin,
+            bootLoopBreakerTripped: BootLoopBreakerTripped);
+
         Coordinator = new AppCoordinator(settings, reconciler, watchdog, wdStatePath);
         SyncThermalGuardTier();
         _watchdogHeartbeatTimer = new System.Threading.Timer(_ => TouchWatchdogHeartbeat(), null, 500, 500);
@@ -236,8 +268,10 @@ public sealed class AppShellRuntime : IDisposable
     {
         _uiDispatcher = Dispatcher.CurrentDispatcher;
         RegisterPowerEventListener();
+        RunBootPlanRecoveryOnStartup();
         CheckStaleWatchdogStateOnStartup();
         CheckStaleGpuLockOnStartup();
+        _ = QueryAutostartStatusAsync();
         if (IsAdmin)
             RefreshFanCurve();
         _pollTimer.Start();
@@ -671,6 +705,7 @@ public sealed class AppShellRuntime : IDisposable
         _originalPowerPlanGuid = ensure.OriginalPlanGuid;
         _managedPowerPlanGuid = ensure.ManagedPlanGuid;
         _managingPowerPlan = true;
+        PersistManagedPlanStage7(ensure.ManagedPlanGuid);
         LastPlanStatusText = $"Managed plan ACTIVE (base '{ensure.BasePlanName}') — caps applied via AppCoordinator.";
         _govLogger.WriteExecutionNote($"[UI] Managed plan ENABLED via AppCoordinator: {ensure.Message}");
         PollOnce();
@@ -1075,6 +1110,7 @@ public sealed class AppShellRuntime : IDisposable
             _originalPowerPlanGuid = ensure.OriginalPlanGuid;
             _managedPowerPlanGuid = ensure.ManagedPlanGuid;
             _managingPowerPlan = true;
+            PersistManagedPlanStage7(ensure.ManagedPlanGuid);
             LastPlanStatusText = $"Managed plan ACTIVE (base '{ensure.BasePlanName}') — owned by Governor.";
         }
 
@@ -1101,6 +1137,11 @@ public sealed class AppShellRuntime : IDisposable
 
         _govAlertWarningText = null;
         SyncThermalGuardTier();
+        if (BootLoopBreakerTripped || Coordinator.Settings.Stage7.ConsecutiveUncleanAutoArmBoots > 0)
+        {
+            BootLoopBreakerTripped = false;
+            AppSettingsStore.SaveStage7SettingsOnly(s => s with { BootLoopBreakerTripped = false, ConsecutiveUncleanAutoArmBoots = 0 });
+        }
         _govLogger.WriteModeChange(armed: true);
         _govLogger.WriteExecutionNote($"Governor Actions ARMED (Watchdog PID={Coordinator.Watchdog.ProcessId} live, ManagedPlan={_managedPowerPlanGuid}, GuardTier={EffectiveGuardConfig.TierLabel})");
         return true;
@@ -1164,8 +1205,44 @@ public sealed class AppShellRuntime : IDisposable
 
             var (govEc, govGpu, govHwinfo) = _simOverride.ApplyForGovernor(ec, gpu, hwinfo, _simOverride.Enabled ? _simTickCount++ : 0);
 
+            if (!Coordinator.IsGovernorArmed && _autoArm.State == DeferredAutoArmState.WaitingForSensors)
+            {
+                DeferredAutoArmStep autoStep = _autoArm.EvaluateTick(nowUtc, ec.IsAvailable, ec.CpuTempC, gpu.TempC ?? ec.GpuTempC, ec.GpuTempSleeping);
+                if (autoStep.ShouldArmNow)
+                {
+                    if (ArmGovernor(out string? autoErr))
+                    {
+                        _autoArm.MarkArmed(nowUtc);
+                        _autoArmBootCounterIncremented = true;
+                        AppSettingsStore.SaveStage7SettingsOnly(s =>
+                        {
+                            int nextCount = s.ConsecutiveUncleanAutoArmBoots + 1;
+                            return s with
+                            {
+                                ConsecutiveUncleanAutoArmBoots = nextCount,
+                                BootLoopBreakerTripped = nextCount >= 2
+                            };
+                        });
+                        ToastRaised?.Invoke("Governor auto-armed after valid EC sensor readiness.");
+                    }
+                    else
+                    {
+                        _autoArm.MarkFailed(autoErr ?? "ArmGovernor returned false");
+                        ToastRaised?.Invoke($"Auto-arm failed: {autoErr}");
+                    }
+                }
+            }
+
             CoordinatorTickResult tickRes = Coordinator.Tick(
                 nowUtc, ec, gpu, hwinfo, govEc, govGpu, govHwinfo, onAc, apps.GccRunning, doResumeResync);
+
+            if (_autoArmBootCounterIncremented && !_autoArmHealthyResetDone &&
+                _autoArm.ShouldClearBootLoopCounter(nowUtc, Coordinator.IsGovernorArmed, tickRes.GovernorEval.State == GovernorState.SensorFault))
+            {
+                _autoArmHealthyResetDone = true;
+                AppSettingsStore.SaveStage7SettingsOnly(s => s with { ConsecutiveUncleanAutoArmBoots = 0, BootLoopBreakerTripped = false });
+                _govLogger.WriteExecutionNote("[STAGE7B] Auto-arm held healthy >=120s — boot-loop counter reset.");
+            }
 
             // Evaluate ThermalGuard AFTER Coordinator.Tick so SensorFault / Watchdog death
             // falls back to UNARMED cutoffs on the SAME tick (zero 1-tick lag).
@@ -1302,6 +1379,16 @@ public sealed class AppShellRuntime : IDisposable
         _testSession.Deactivate(_thermalGuard);
         RestoreManagedPowerPlan();
         RestorePausedAutoPowerPlan();
+
+        if (_autoArmBootCounterIncremented && !_autoArmHealthyResetDone)
+        {
+            _autoArmHealthyResetDone = true;
+            try
+            {
+                AppSettingsStore.SaveStage7SettingsOnly(s => s with { ConsecutiveUncleanAutoArmBoots = 0, BootLoopBreakerTripped = false });
+            }
+            catch { /* best-effort */ }
+        }
 
         string markerPath = GpuClockController.GetDefaultMarkerPath(AppContext.BaseDirectory);
         if (File.Exists(markerPath))
@@ -1754,7 +1841,129 @@ public sealed class AppShellRuntime : IDisposable
         catch { /* best-effort */ }
     }
 
-    private static string GetLogsDirectory() => Path.Combine(AppContext.BaseDirectory, "logs");
+    private static string GetLogsDirectory() => AppPaths.ResolveLogsDirectory();
+
+    private void RunBootPlanRecoveryOnStartup()
+    {
+        BootPlanRecoveryResult res = BootPlanRecoveryService.RecoverIfNeeded(
+            Coordinator.Settings, IsAdmin, new LiveBootPlanRecoveryOps(_powerCtrl));
+        LastBootRecoveryResult = res;
+        BootRecoveryStatusText = res.Summary;
+        foreach (string n in res.Notes)
+            _govLogger.WriteExecutionNote($"[BOOT_RECOVERY] {n}");
+
+        if (res.RecoveredCaps || res.RestoredActivePlan || res.HadFailure)
+        {
+            try
+            {
+                AppSettingsStore.SaveStage7SettingsOnly(s => s with { LastBootRecoverySummary = res.Summary });
+            }
+            catch { /* best-effort */ }
+            ToastRaised?.Invoke(res.Summary);
+        }
+    }
+
+    private void PersistManagedPlanStage7(Guid managedGuid)
+    {
+        PowerProfileSpec spec = Coordinator.Settings.GetSelectedProfile();
+        try
+        {
+            AppSettingsStore.SaveStage7SettingsOnly(s => s with
+            {
+                ManagedPlanGuid = managedGuid.ToString(),
+                LastKnownNormalAcCaps = spec.AcCpuCaps,
+                LastKnownNormalDcCaps = spec.BatteryCpuCaps
+            });
+        }
+        catch { /* best-effort */ }
+    }
+
+    private async Task QueryAutostartStatusAsync()
+    {
+        AutostartTaskQueryResult q = await Task.Run(() => AutostartTaskService.QueryStatus(new LiveSchtasksRunner()));
+        AutostartTaskInstalled = q.IsInstalled;
+        AutostartStatusText = q.StatusText;
+        if (q.IsInstalled)
+            AutostartStartMinimized = q.StartMinimized;
+        if (LatestSnapshot != null)
+            _uiDispatcher?.BeginInvoke(() => TelemetryUpdated?.Invoke(LatestSnapshot));
+    }
+
+    public void EnableAutostartTask()
+    {
+        string exePath = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "AorusControl.App.exe");
+        AutostartTaskOpResult res = AutostartTaskService.Register(
+            exePath, AutostartStartMinimized, IsAdmin, new LiveSchtasksRunner(), requireProgramFilesPrefix: true);
+        if (res.Success)
+        {
+            AutostartTaskInstalled = true;
+            AutostartStatusText = AutostartStartMinimized
+                ? "Registered (elevated, start minimized)"
+                : "Registered (elevated, show window)";
+            AppSettingsStore.SaveStage7SettingsOnly(s => s with
+            {
+                AutostartDecisionPending = false,
+                AutostartEnabled = true,
+                StartMinimizedToTray = AutostartStartMinimized
+            });
+        }
+        else
+        {
+            AutostartStatusText = res.Message;
+        }
+        ToastRaised?.Invoke(res.Message);
+    }
+
+    public void DisableAutostartTask()
+    {
+        AutostartTaskOpResult res = AutostartTaskService.Unregister(IsAdmin, new LiveSchtasksRunner());
+        if (res.Success)
+        {
+            AutostartTaskInstalled = false;
+            AutostartStatusText = "Not registered";
+            AppSettingsStore.SaveStage7SettingsOnly(s => s with
+            {
+                AutostartDecisionPending = false,
+                AutostartEnabled = false
+            });
+        }
+        else
+        {
+            AutostartStatusText = res.Message;
+        }
+        ToastRaised?.Invoke(res.Message);
+    }
+
+    public void SetStartMinimized(bool startMinimized)
+    {
+        AutostartStartMinimized = startMinimized;
+        AppSettingsStore.SaveStage7SettingsOnly(s => s with { StartMinimizedToTray = startMinimized });
+        if (AutostartTaskInstalled && IsAdmin && IsInstallPathSecure)
+            EnableAutostartTask();
+    }
+
+    public void SetAutoArmOnLaunch(bool enabled)
+    {
+        AutoArmOnLaunchEnabled = enabled;
+        AppSettingsStore.SaveStage7SettingsOnly(s => s with { AutoArmGovernorOnLaunch = enabled });
+        if (!enabled)
+            _autoArm.CancelByUser();
+        ToastRaised?.Invoke(enabled
+            ? "Auto-arm on launch ENABLED (takes effect next launch after 3 valid EC ticks)."
+            : "Auto-arm on launch DISABLED (manual arm required each launch).");
+    }
+
+    public void ResetBootLoopBreaker()
+    {
+        BootLoopBreakerTripped = false;
+        _autoArm.ResetBreaker();
+        AppSettingsStore.SaveStage7SettingsOnly(s => s with
+        {
+            BootLoopBreakerTripped = false,
+            ConsecutiveUncleanAutoArmBoots = 0
+        });
+        ToastRaised?.Invoke("Boot-loop breaker reset.");
+    }
 
     private static void TryDeleteFile(string? path)
     {
@@ -1762,24 +1971,12 @@ public sealed class AppShellRuntime : IDisposable
         try { if (File.Exists(path)) File.Delete(path); } catch { /* ignore */ }
     }
 
-    private static string? ResolveWatchdogExePath()
-    {
-        string sibling = Path.Combine(AppContext.BaseDirectory, "aorus-watchdog.exe");
-        if (File.Exists(sibling)) return sibling;
-
-        DirectoryInfo? dir = new(AppContext.BaseDirectory);
-        while (dir != null)
-        {
-            string candidate = Path.Combine(dir.FullName, "src", "AorusControl.Watchdog", "bin",
+    private static string? ResolveWatchdogExePath() =>
+        AppPaths.ResolveWatchdogExePath(
+            AppContext.BaseDirectory,
 #if DEBUG
-                "Debug",
+            allowDevTreeFallback: true);
 #else
-                "Release",
+            allowDevTreeFallback: false);
 #endif
-                "net8.0-windows", "aorus-watchdog.exe");
-            if (File.Exists(candidate)) return candidate;
-            dir = dir.Parent;
-        }
-        return null;
-    }
 }

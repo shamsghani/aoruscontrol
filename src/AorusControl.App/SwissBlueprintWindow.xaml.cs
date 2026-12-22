@@ -73,12 +73,17 @@ public partial class SwissBlueprintWindow : Window
     [DllImport("user32.dll")]
     private static extern bool FlashWindowEx(ref FlashWInfo pwfi);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint RegisterWindowMessage(string lpString);
+
     private readonly AppShellRuntime? _runtime;
     private readonly ShellViewModel _vm;
     private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(3) };
     private readonly bool _isPreviewMode;
     private HwndSource? _hwndSource;
     private IntPtr _powerNotifyHandle;
+    private uint _wmTaskbarCreated;
+    private bool _runtimeInitialized;
     private AorusControl.Core.Services.HotkeyRegistrationManager? _hotkeyManager;
     private bool _explicitExit;
     private bool _shownMinimizeHint;
@@ -167,7 +172,12 @@ public partial class SwissBlueprintWindow : Window
             onSetAutoReclaim: enabled => _runtime.SetAutoReclaimExternalPlan(enabled),
             onApplyCpuCaps: (ae, ap, de, dp) => _runtime.ApplyRuntimeCpuCaps(ae, ap, de, dp),
             onProbeClocks: () => _ = RunClockProbeAsync(),
-            onReclaimPlan: () => _runtime.ReclaimManagedPlan());
+            onReclaimPlan: () => _runtime.ReclaimManagedPlan(),
+            onEnableAutostart: () => { _runtime.EnableAutostartTask(); RefreshLogsHeaderNow(); },
+            onDisableAutostart: () => { _runtime.DisableAutostartTask(); RefreshLogsHeaderNow(); },
+            onSetStartMinimized: m => { _runtime.SetStartMinimized(m); RefreshLogsHeaderNow(); },
+            onSetAutoArmOnLaunch: a => { _runtime.SetAutoArmOnLaunch(a); RefreshLogsHeaderNow(); },
+            onResetBootLoopBreaker: () => { _runtime.ResetBootLoopBreaker(); RefreshLogsHeaderNow(); });
         DataContext = _vm;
 
         _toastTimer.Tick += (_, _) =>
@@ -189,16 +199,26 @@ public partial class SwissBlueprintWindow : Window
         if (System.Windows.Application.Current != null)
             System.Windows.Application.Current.SessionEnding += OnSessionEnding;
 
-        Loaded += (_, _) =>
-        {
-            RegisterWindowHooks();
-            TelemetryLogsPageView.HotkeyChangeRequested += ApplyNewHotkeyBinding;
-            TelemetryLogsPageView.HotkeyEnabledToggled += OnHotkeyEnabledToggled;
-            _vm.PowerBattery.SetBasePlanOptions(_runtime.ListBasePlanNames(), _runtime.Coordinator.Settings.BasePlanName);
-            _runtime.Start();
-            _ = RunRefreshForensicsAsync();
-            _ = RunScanFolderAsync();
-        };
+        Loaded += (_, _) => EnsureInitialized();
+    }
+
+    public void InitializeForHiddenStart() => EnsureInitialized();
+
+    public void RestoreFromTrayPublic() => RestoreFromTray();
+
+    private void EnsureInitialized()
+    {
+        if (_runtimeInitialized || _runtime == null) return;
+        _runtimeInitialized = true;
+
+        _ = new WindowInteropHelper(this).EnsureHandle();
+        RegisterWindowHooks();
+        TelemetryLogsPageView.HotkeyChangeRequested += ApplyNewHotkeyBinding;
+        TelemetryLogsPageView.HotkeyEnabledToggled += OnHotkeyEnabledToggled;
+        _vm.PowerBattery.SetBasePlanOptions(_runtime.ListBasePlanNames(), _runtime.Coordinator.Settings.BasePlanName);
+        _runtime.Start();
+        _ = RunRefreshForensicsAsync();
+        _ = RunScanFolderAsync();
     }
 
     public SwissBlueprintWindow(SwissPreviewPayload preview)
@@ -315,6 +335,17 @@ public partial class SwissBlueprintWindow : Window
                 preview.Latest, preview.Settings, preview.IsAdmin, preview.IsGovernorArmed, preview.ManagingPlan,
                 preview.PreviewDrainState, preview.PreviewChargeWrite, preview.PreviewClockProbeText,
                 isClockProbing: false, preview.PreviewPlanStatusText, forceSyncCapInputs: true);
+            _vm.PowerBattery.UpdateStage7bState(
+                preview.PreviewInstallSecure,
+                preview.PreviewInstallMsg ?? "Autostart refused: portable/dev build (not inside %ProgramFiles%\\AorusControl).",
+                preview.PreviewAutostartInstalled,
+                preview.PreviewAutostartStatus ?? "Not registered",
+                preview.PreviewStartMinimized,
+                preview.PreviewAutoArmEnabled,
+                preview.PreviewBootLoopTripped,
+                preview.PreviewAutoArmStatus ?? "Auto-arm OFF (manual arm required each launch).",
+                preview.PreviewBootRecoveryStatus ?? "No stranded AorusControl power plan found.");
+            _vm.ThermalSafety.UpdateAutoArmNote(preview.PreviewAutoArmStatus);
             OverviewPageView.UpdateChart(preview.History, preview.Guard.CpuCutoffC, preview.Guard.GpuCutoffC);
         };
     }
@@ -366,6 +397,17 @@ public partial class SwissBlueprintWindow : Window
             _runtime.LastAcDrainState, _runtime.LastChargeWriteResult,
             _runtime.LastClockProbeText, _runtime.IsClockProbing,
             _runtime.LastPlanStatusText);
+        _vm.PowerBattery.UpdateStage7bState(
+            _runtime.IsInstallPathSecure,
+            _runtime.InstallSecurityMessage,
+            _runtime.AutostartTaskInstalled,
+            _runtime.AutostartStatusText,
+            _runtime.AutostartStartMinimized,
+            _runtime.AutoArmOnLaunchEnabled,
+            _runtime.BootLoopBreakerTripped,
+            _runtime.AutoArmStatusText,
+            _runtime.BootRecoveryStatusText);
+        _vm.ThermalSafety.UpdateAutoArmNote(_runtime.AutoArmStatusText);
 
         SetTaskbarFlash(snap.GuardState == GuardState.Cutoff);
         OverviewPageView.UpdateChart(_runtime.History, _runtime.ThermalGuard.CpuCutoffC, _runtime.ThermalGuard.GpuCutoffC);
@@ -405,6 +447,7 @@ public partial class SwissBlueprintWindow : Window
 
             Guid acdc = AorusControl.Core.Hardware.WindowsPowerController.GuidAcDcPowerSource;
             _powerNotifyHandle = RegisterPowerSettingNotification(helper.Handle, ref acdc, 0);
+            _wmTaskbarCreated = RegisterWindowMessage("TaskbarCreated");
         }
     }
 
@@ -544,6 +587,11 @@ public partial class SwissBlueprintWindow : Window
         {
             handled = true;
             Dispatcher.BeginInvoke(() => _runtime?.MarkEvent("hotkey"));
+            return IntPtr.Zero;
+        }
+        if (_wmTaskbarCreated != 0 && (uint)msg == _wmTaskbarCreated)
+        {
+            Dispatcher.BeginInvoke(() => _runtime?.TrayManager.RecreateIcon());
             return IntPtr.Zero;
         }
         if (msg == WmPowerBroadcast)

@@ -54,7 +54,16 @@ public sealed record SwissPreviewPayload(
     AorusControl.Core.Hardware.ChargeWriteResult? PreviewChargeWrite = null,
     string? PreviewClockProbeText = null,
     string? PreviewPlanStatusText = null,
-    IReadOnlyList<string>? PreviewBasePlans = null);
+    IReadOnlyList<string>? PreviewBasePlans = null,
+    bool PreviewInstallSecure = false,
+    string? PreviewInstallMsg = null,
+    bool PreviewAutostartInstalled = false,
+    string? PreviewAutostartStatus = null,
+    bool PreviewStartMinimized = true,
+    bool PreviewAutoArmEnabled = false,
+    bool PreviewBootLoopTripped = false,
+    string? PreviewAutoArmStatus = null,
+    string? PreviewBootRecoveryStatus = null);
 
 /// <summary>
 /// Pure in-memory preview generator for Stage 6e visual QA.
@@ -70,6 +79,62 @@ public static class SwissBlueprintPreview
         var guard = new ThermalGuard { CpuWarnC = 88, CpuCutoffC = 92, GpuWarnC = 82, GpuCutoffC = 85, GpuHotspotCutoffC = 98 };
         var curve = BuildSampleCurve();
         var emptyFloor = new DynamicThermalFloorTracker();
+
+        if (key == "power-stage7b-autostart-locked")
+        {
+            var ec = MakeEc(52, 42, 2220, 2120, 68, fixedOn: 0, fixedSpd: 0, dynGetter: 0);
+            var gpu = MakeGpu(41, 4.8, 115.0, 240, 405, 8, "GpuIdle");
+            var snap = MakeSnapshot(DateTime.Now, ec, gpu, MakeHwinfo(53, 48, 18.2, 47.0, 49.0), null, GuardState.Ok, "OK") with
+            {
+                CompanionApps = new CompanionAppsStatus(false, true, false)
+            };
+            var rb = new ProfileReadbackReport([], false, "PREVIEW");
+            return new SwissPreviewPayload(
+                WorkstationPage.PowerBattery, settings, emptyFloor, null, rb, [snap], snap, guard,
+                false, false, GovernorState.Normal, "None (Log-Only)", false, null,
+                IsAdmin: true, ManagingPlan: false, false, false, "", null, curve, 0,
+                PreviewDrainState: new AcBatteryDrainState(false, false, 0, 0.0),
+                PreviewClockProbeText: "[12:14:02 | AC] P-pin peak/avg=3511/3488 MHz · E-pin peak/avg=2780/2744 MHz",
+                PreviewPlanStatusText: "Idle (plan unmanaged — all writes route through the single-writer coordinator).",
+                PreviewBasePlans: ["Gaming (3.6GHz Cap)", "Balanced"],
+                PreviewInstallSecure: false,
+                PreviewInstallMsg: "Autostart refused: elevated autostart requires install inside 'C:\\Program Files\\AorusControl'.",
+                PreviewAutostartInstalled: false,
+                PreviewAutostartStatus: "Not registered (blocked on portable/user-writable folder)",
+                PreviewStartMinimized: true,
+                PreviewAutoArmEnabled: false,
+                PreviewBootLoopTripped: false,
+                PreviewAutoArmStatus: "Auto-arm OFF (manual arm required each launch).",
+                PreviewBootRecoveryStatus: "No stranded AorusControl power plan found.");
+        }
+
+        if (key == "power-stage7b-autostart-ready")
+        {
+            var ec = MakeEc(56, 44, 2290, 2190, 68, fixedOn: 0, fixedSpd: 0, dynGetter: 0);
+            var gpu = MakeGpu(43, 5.4, 115.0, 240, 405, 8, "GpuIdle");
+            var snap = MakeSnapshot(DateTime.Now, ec, gpu, MakeHwinfo(57, 51, 20.4, 49.0, 51.0), null, GuardState.Ok, "OK") with
+            {
+                CompanionApps = new CompanionAppsStatus(false, false, false)
+            };
+            var rb = new ProfileReadbackReport([], false, "PREVIEW");
+            return new SwissPreviewPayload(
+                WorkstationPage.PowerBattery, settings, emptyFloor, null, rb, [snap], snap, guard,
+                false, false, GovernorState.Normal, "None (Log-Only)", false, null,
+                IsAdmin: true, ManagingPlan: false, false, false, "", null, curve, 0,
+                PreviewDrainState: new AcBatteryDrainState(false, false, 0, 0.0),
+                PreviewClockProbeText: "[12:18:40 | AC] P-pin peak/avg=3524/3495 MHz · E-pin peak/avg=2785/2750 MHz",
+                PreviewPlanStatusText: "Idle (plan unmanaged — all writes route through the single-writer coordinator).",
+                PreviewBasePlans: ["Gaming (3.6GHz Cap)", "Balanced"],
+                PreviewInstallSecure: true,
+                PreviewInstallMsg: "Secure %ProgramFiles% install verified (C:\\Program Files\\AorusControl).",
+                PreviewAutostartInstalled: true,
+                PreviewAutostartStatus: "Registered (elevated, start minimized · Delay PT5S · battery-safe)",
+                PreviewStartMinimized: true,
+                PreviewAutoArmEnabled: true,
+                PreviewBootLoopTripped: true,
+                PreviewAutoArmStatus: "BLOCKED by boot-loop breaker (>=2 unclean auto-armed boots). Manual arm or Reset Breaker required.",
+                PreviewBootRecoveryStatus: "Boot plan recovery scrubbed stranded clamp caps on inactive managed plan.");
+        }
 
         if (key == "power-normal-80")
         {

@@ -214,7 +214,12 @@ public sealed class ShellViewModel : ObservableObject
         Action<bool> onSetAutoReclaim,
         Action<int, int, int, int> onApplyCpuCaps,
         Action onProbeClocks,
-        Action? onReclaimPlan = null)
+        Action? onReclaimPlan = null,
+        Action? onEnableAutostart = null,
+        Action? onDisableAutostart = null,
+        Action<bool>? onSetStartMinimized = null,
+        Action<bool>? onSetAutoArmOnLaunch = null,
+        Action? onResetBootLoopBreaker = null)
     {
         Profiles = new ProfilesViewModel(onSelectPower, onSelectFan, onApplyFixedDuty, onToggleDynBoostOff, onRefreshCurve);
         ThermalSafety = new ThermalSafetyViewModel(
@@ -226,7 +231,8 @@ public sealed class ShellViewModel : ObservableObject
             onConfirmCleanup, onCancelCleanup, onRefreshForensics, onAckForensics);
         PowerBattery = new PowerBatteryViewModel(
             onSetChargeLimit, onToggleManagedPlan, onReclonePlan,
-            onSelectBasePlan, onSetAutoReclaim, onApplyCpuCaps, onProbeClocks, onReclaimPlan);
+            onSelectBasePlan, onSetAutoReclaim, onApplyCpuCaps, onProbeClocks, onReclaimPlan,
+            onEnableAutostart, onDisableAutostart, onSetStartMinimized, onSetAutoArmOnLaunch, onResetBootLoopBreaker);
         ExitTestSessionCommand = new RelayCommand(onDeactivateTestSession);
         SelectPageCommand = new RelayCommand(p =>
         {
