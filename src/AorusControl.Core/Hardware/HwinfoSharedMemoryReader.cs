@@ -164,6 +164,7 @@ public sealed class HwinfoSharedMemoryReader : IDisposable
         double? coreMaxC = null;
         double? cpuPkgW = null;
         double? gpuHotspotC = null;
+        double? gpuMemJuncC = null;
         double? battRateW = null;
         bool? coreThrot = null;
         bool? pkgThrot = null;
@@ -185,6 +186,10 @@ public sealed class HwinfoSharedMemoryReader : IDisposable
                          lbl.Contains("GPU", StringComparison.OrdinalIgnoreCase) &&
                          lbl.Contains("Hot Spot", StringComparison.OrdinalIgnoreCase))
                     gpuHotspotC = Math.Round(r.Value, 1);
+                else if (!gpuMemJuncC.HasValue &&
+                         lbl.Contains("GPU", StringComparison.OrdinalIgnoreCase) &&
+                         lbl.Contains("Memory Junction", StringComparison.OrdinalIgnoreCase))
+                    gpuMemJuncC = Math.Round(r.Value, 1);
 
                 if (!IsExcludedPrimaryOrPerCoreTemp(lbl) && r.Value is >= -20.0 and <= 150.0)
                 {
@@ -239,6 +244,7 @@ public sealed class HwinfoSharedMemoryReader : IDisposable
             CoreMaxTempC = coreMaxC,
             CpuPackagePowerW = cpuPkgW,
             GpuHotspotTempC = gpuHotspotC,
+            GpuMemoryJunctionTempC = gpuMemJuncC,
             BatteryChargeRateW = battRateW,
             CoreThermalThrottling = coreThrot,
             PackageThermalThrottling = pkgThrot,

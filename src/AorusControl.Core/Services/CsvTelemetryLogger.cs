@@ -76,7 +76,8 @@ public sealed class CsvTelemetryLogger : IDisposable
         "gpu_proj15_c",
         "event_mark",
         "hwinfo_aux_temps",
-        "running_apps"
+        "running_apps",
+        "hwinfo_gpu_mem_junc_c"
     ];
 
     private FileStream? _fileStream;
@@ -225,7 +226,8 @@ public sealed class CsvTelemetryLogger : IDisposable
             Fmt(s.Governor?.Gpu.ProjectedTempC),
             CsvEscape(s.EventMark),
             CsvEscape(s.Hwinfo.AuxTempsSummary),
-            CsvEscape(s.CompanionApps?.FormatSummary())
+            CsvEscape(s.CompanionApps?.FormatSummary()),
+            Fmt1(s.Hwinfo.GpuMemoryJunctionTempC)
         };
         return string.Join(",", fields);
     }

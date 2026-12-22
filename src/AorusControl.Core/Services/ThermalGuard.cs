@@ -121,3 +121,70 @@ public sealed class ThermalGuard
     private static int? MaxNullable(int? a, int? b) =>
         a.HasValue && b.HasValue ? Math.Max(a.Value, b.Value) : (a ?? b);
 }
+
+public sealed record TestSessionAlarmPreset(
+    string Name,
+    int CpuWarnC,
+    int CpuCutoffC,
+    int GpuWarnC,
+    int GpuCutoffC,
+    int GpuHotspotCutoffC)
+{
+    public static readonly TestSessionAlarmPreset Preset88_85_98 = new(
+        "Test-Session 88/85/98°C",
+        CpuWarnC: 84, CpuCutoffC: 88,
+        GpuWarnC: 81, GpuCutoffC: 85,
+        GpuHotspotCutoffC: 98);
+
+    public static readonly TestSessionAlarmPreset Preset88_82_98 = new(
+        "Test-Session 88/82/98°C",
+        CpuWarnC: 84, CpuCutoffC: 88,
+        GpuWarnC: 78, GpuCutoffC: 82,
+        GpuHotspotCutoffC: 98);
+}
+
+/// <summary>
+/// Runtime-only, non-persisted Test-Session Mode controller for ThermalGuard.
+/// Never writes AppSettingsV2 or disk; always expires and restores baseline cutoffs on exit.
+/// </summary>
+public sealed class TestSessionGuardController
+{
+    private ThermalGuardSettings? _baseline;
+
+    public bool IsActive { get; private set; }
+    public TestSessionAlarmPreset? ActivePreset { get; private set; }
+    public ThermalGuardSettings? BaselineSettings => _baseline;
+
+    public void Activate(ThermalGuard guard, ThermalGuardSettings persistedBaseline, TestSessionAlarmPreset preset)
+    {
+        ArgumentNullException.ThrowIfNull(guard);
+        ArgumentNullException.ThrowIfNull(persistedBaseline);
+        ArgumentNullException.ThrowIfNull(preset);
+
+        _baseline ??= persistedBaseline;
+        IsActive = true;
+        ActivePreset = preset;
+
+        guard.CpuWarnC = preset.CpuWarnC;
+        guard.CpuCutoffC = preset.CpuCutoffC;
+        guard.GpuWarnC = preset.GpuWarnC;
+        guard.GpuCutoffC = preset.GpuCutoffC;
+        guard.GpuHotspotCutoffC = preset.GpuHotspotCutoffC;
+    }
+
+    public void Deactivate(ThermalGuard guard)
+    {
+        ArgumentNullException.ThrowIfNull(guard);
+        if (_baseline != null)
+        {
+            guard.CpuWarnC = _baseline.CpuWarnC;
+            guard.CpuCutoffC = _baseline.CpuCutoffC;
+            guard.GpuWarnC = _baseline.GpuWarnC;
+            guard.GpuCutoffC = _baseline.GpuCutoffC;
+            guard.GpuHotspotCutoffC = _baseline.GpuHotspotCutoffC ?? 98;
+        }
+        _baseline = null;
+        IsActive = false;
+        ActivePreset = null;
+    }
+}

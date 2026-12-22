@@ -242,6 +242,23 @@ public sealed class DynamicThermalFloorTracker
             return res with { DynamicFloorActive = false };
 
         string tempDesc = $"CPU {FmtTemp(filtCpu)} / GPU {FmtTemp(filtGpu)}";
+        return ApplyDynamicFloor(res, tempDesc);
+    }
+
+    public FanSafetyResolution ResolveWithCurrentState(
+        PowerProfileId profile,
+        FanProfileMode requestedMode,
+        int requestedFixedDuty)
+    {
+        FanSafetyResolution res = ProfileSafetyFloor.ResolveStatic(profile, requestedMode, requestedFixedDuty);
+        if (!IsActive)
+            return res with { DynamicFloorActive = false };
+
+        return ApplyDynamicFloor(res, $"active ({CpuEngageC:F0}/{GpuEngageC:F0}C threshold)");
+    }
+
+    private FanSafetyResolution ApplyDynamicFloor(FanSafetyResolution res, string tempDesc)
+    {
         if (res.EffectiveMode == FanProfileMode.Quiet)
         {
             return res with
@@ -359,4 +376,278 @@ public static class ProfileClampCalculator
 
     private static int CombineCap(int baseMHz, int clampMHz) =>
         baseMHz <= 0 ? clampMHz : Math.Min(baseMHz, clampMHz);
+}
+
+public sealed record ProfileSafetyMatrixCell(
+    PowerProfileId PowerProfile,
+    FanProfileMode FanMode,
+    bool IsSelected,
+    bool IsBlocked,
+    bool IsStaticFloorApplied,
+    bool IsDynamicFloorApplied,
+    FanProfileMode EffectiveMode,
+    int EffectiveDuty,
+    string StatusLabel,
+    string DetailLabel,
+    string TooltipReason);
+
+public sealed record ProfileSafetyMatrixSnapshot(
+    bool DynamicFloorActive,
+    int RequestedFixedDuty,
+    IReadOnlyList<ProfileSafetyMatrixCell> Cells);
+
+/// <summary>
+/// Single Core projection of the 4×5 Power×Fan safety matrix straight from
+/// ProfileSafetyFloor and DynamicThermalFloorTracker. ViewModels must consume
+/// this output directly without re-implementing floor rules.
+/// </summary>
+public static class ProfileSafetyMatrixMapper
+{
+    public static readonly IReadOnlyList<PowerProfileId> PowerOrder =
+    [
+        PowerProfileId.Performance,
+        PowerProfileId.Balanced,
+        PowerProfileId.Cool,
+        PowerProfileId.Efficiency
+    ];
+
+    public static readonly IReadOnlyList<FanProfileMode> FanOrder =
+    [
+        FanProfileMode.Normal,
+        FanProfileMode.Auto,
+        FanProfileMode.Step,
+        FanProfileMode.Quiet,
+        FanProfileMode.Fixed
+    ];
+
+    public static ProfileSafetyMatrixSnapshot Build(
+        DynamicThermalFloorTracker tracker,
+        int requestedFixedDuty,
+        PowerProfileId selectedPower,
+        FanProfileMode selectedFan)
+    {
+        ArgumentNullException.ThrowIfNull(tracker);
+        int safeDuty = Math.Clamp(requestedFixedDuty, AppSettingsV2.MinFixedFanDuty, AppSettingsV2.MaxFixedFanDuty);
+        var cells = new List<ProfileSafetyMatrixCell>(PowerOrder.Count * FanOrder.Count);
+
+        foreach (PowerProfileId power in PowerOrder)
+        {
+            StaticFanFloorRule rule = ProfileSafetyFloor.GetRule(power);
+            foreach (FanProfileMode fan in FanOrder)
+            {
+                FanSafetyResolution res = tracker.ResolveWithCurrentState(power, fan, safeDuty);
+                bool isBlocked = fan == FanProfileMode.Quiet && !rule.AllowQuiet;
+                bool isSelected = power == selectedPower && fan == selectedFan;
+
+                string status;
+                string detail;
+                if (isBlocked)
+                {
+                    status = "BLOCKED";
+                    detail = $"→ {res.EffectiveMode}";
+                }
+                else if (res.DynamicFloorApplied)
+                {
+                    status = "LIFTED (DYN)";
+                    detail = res.EffectiveMode == FanProfileMode.Fixed
+                        ? $"Duty {res.EffectiveFixedDuty}"
+                        : $"→ {res.EffectiveMode}";
+                }
+                else if (res.StaticFloorApplied)
+                {
+                    status = "FLOOR";
+                    detail = $"Min {res.EffectiveFixedDuty}/229";
+                }
+                else if (fan == FanProfileMode.Fixed)
+                {
+                    status = "ALLOWED";
+                    detail = $"{res.EffectiveFixedDuty}/229 (≥{rule.MinFixedFanDuty})";
+                }
+                else if (fan == FanProfileMode.Quiet)
+                {
+                    status = "SAFE+DYN";
+                    detail = "0 RPM idle";
+                }
+                else
+                {
+                    status = "ALLOWED";
+                    detail = fan == FanProfileMode.Normal ? "Firmware" : $"EC {fan}";
+                }
+
+                string tooltip = !string.IsNullOrWhiteSpace(res.Reason)
+                    ? res.Reason!
+                    : (fan == FanProfileMode.Fixed
+                        ? $"{power} static Fixed floor: {rule.MinFixedFanDuty}/229 (~{rule.ApproxMinRpm} RPM). {rule.FixedFloorRationale}"
+                        : (fan == FanProfileMode.Quiet
+                            ? rule.QuietPolicyRationale
+                            : $"{power} × {fan}: allowed. {rule.AnchorMeasurement}"));
+
+                cells.Add(new ProfileSafetyMatrixCell(
+                    PowerProfile: power,
+                    FanMode: fan,
+                    IsSelected: isSelected,
+                    IsBlocked: isBlocked,
+                    IsStaticFloorApplied: res.StaticFloorApplied,
+                    IsDynamicFloorApplied: res.DynamicFloorApplied,
+                    EffectiveMode: res.EffectiveMode,
+                    EffectiveDuty: res.EffectiveFixedDuty,
+                    StatusLabel: status,
+                    DetailLabel: detail,
+                    TooltipReason: tooltip));
+            }
+        }
+
+        return new ProfileSafetyMatrixSnapshot(tracker.IsActive, safeDuty, cells);
+    }
+}
+
+public sealed record ProfileReadbackItem(
+    string Channel,
+    string RequestedText,
+    string VerifiedText,
+    bool IsMatch,
+    bool IsUnavailable,
+    string Detail);
+
+public sealed record ProfileReadbackReport(
+    IReadOnlyList<ProfileReadbackItem> Items,
+    bool HasAnyMismatch,
+    string SummaryBannerText);
+
+/// <summary>
+/// Compares requested/desired profile state against live EC, NVML/marker, Dynamic Boost
+/// (inverted getter polarity: getter=1 means OFF, getter=0 means ON), and powercfg read-backs.
+/// </summary>
+public static class ProfileReadbackVerifier
+{
+    public static ProfileReadbackReport Verify(
+        AppSettingsV2 settings,
+        HardwareDesiredState? desired,
+        TelemetrySnapshot snap,
+        HardwareReconciler reconciler,
+        bool managingPlan,
+        ReconcileResult? lastReconcile = null)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(snap);
+        ArgumentNullException.ThrowIfNull(reconciler);
+
+        var items = new List<ProfileReadbackItem>(4);
+        bool onAc = snap.Power.OnAcPower ?? true;
+        HardwareDesiredState eff = desired ?? HardwareDesiredStateResolver.Resolve(
+            settings,
+            onAc,
+            ProfileSafetyFloor.ResolveStatic(settings.SelectedPowerProfile, settings.SelectedFanProfile, settings.FixedFanDuty),
+            snap.Governor,
+            governorActionsArmed: false,
+            managePowerPlan: managingPlan,
+            externalTurboPreExisting: reconciler.PreservedExternalTurbo);
+
+        // 1. Fan mode / duty
+        string reqFan = eff.PreserveExternalTurbo
+            ? "Ext-Turbo (229)"
+            : (eff.DesiredFanMode == FanProfileMode.Fixed && eff.DesiredFixedFanDuty.HasValue
+                ? $"Fixed {eff.DesiredFixedFanDuty.Value}/229"
+                : eff.DesiredFanMode.ToString());
+
+        if (!snap.Ec.IsAvailable)
+        {
+            items.Add(new ProfileReadbackItem("Fans (EC)", reqFan, "EC Unavailable", IsMatch: false, IsUnavailable: true, "Run as Administrator to verify EC fan getters."));
+        }
+        else
+        {
+            string verFan = FormatVerifiedEcFan(snap.Ec);
+            bool fanMatch = IsEcFanMatching(snap.Ec, eff) && string.IsNullOrWhiteSpace(lastReconcile?.ExternalFanWarning);
+            string detail = !string.IsNullOrWhiteSpace(lastReconcile?.ExternalFanWarning)
+                ? lastReconcile!.ExternalFanWarning!
+                : (fanMatch ? "EC getter matches desired state." : $"EC flags: Fix={snap.Ec.FixedFanStatus}, Auto={snap.Ec.AutoFanStatus}, Step={snap.Ec.StepFanStatus}, NvTgt={snap.Ec.NvThermalTarget}, Spd={snap.Ec.FixedFanSpeed}");
+            items.Add(new ProfileReadbackItem("Fans (EC)", reqFan, verFan, fanMatch, IsUnavailable: false, detail));
+        }
+
+        // 2. GPU clock ceiling
+        string reqGpu = eff.DesiredGpuMaxClockMHz.HasValue ? $"210..{eff.DesiredGpuMaxClockMHz.Value} MHz" : "Unlocked";
+        bool gpuLocked = reconciler.GpuLockApplied && reconciler.AppliedGpuMaxMHz.HasValue;
+        string verGpu = gpuLocked ? $"210..{reconciler.AppliedGpuMaxMHz!.Value} MHz" : "Unlocked";
+        bool gpuMatch = (eff.DesiredGpuMaxClockMHz.HasValue
+            ? (gpuLocked && reconciler.AppliedGpuMaxMHz == eff.DesiredGpuMaxClockMHz)
+            : !gpuLocked) && string.IsNullOrWhiteSpace(lastReconcile?.GpuLockWarning);
+        string gpuDetail = !string.IsNullOrWhiteSpace(lastReconcile?.GpuLockWarning)
+            ? lastReconcile!.GpuLockWarning!
+            : (gpuMatch ? "GPU lock/marker matches desired state." : "GPU clock lock state differs from profile target.");
+        items.Add(new ProfileReadbackItem("GPU Clock", reqGpu, verGpu, gpuMatch, IsUnavailable: false, gpuDetail));
+
+        // 3. Dynamic Boost (inverted EC getter: 1=OFF/95W, 0=ON/Default)
+        string reqDyn = eff.DesiredDisableDynamicBoost ? "OFF (95 W)" : "ON (Default)";
+        if (!snap.Ec.IsAvailable || !snap.Ec.DynamicBoostStatus.HasValue)
+        {
+            items.Add(new ProfileReadbackItem("Dynamic Boost", reqDyn, "EC Unavailable", IsMatch: false, IsUnavailable: true, "EC getter required to verify Dynamic Boost (inverted polarity)."));
+        }
+        else
+        {
+            int getter = snap.Ec.DynamicBoostStatus.Value;
+            string verDyn = getter == 1 ? "OFF (getter=1)" : "ON (getter=0)";
+            int expectedGetter = eff.DesiredDisableDynamicBoost ? 1 : 0;
+            bool dynMatch = getter == expectedGetter && string.IsNullOrWhiteSpace(lastReconcile?.DynamicBoostWarning);
+            string dynDetail = !string.IsNullOrWhiteSpace(lastReconcile?.DynamicBoostWarning)
+                ? lastReconcile!.DynamicBoostWarning!
+                : (dynMatch ? "Inverted EC getter matches desired polarity." : $"Expected getter={expectedGetter}, read getter={getter}.");
+            items.Add(new ProfileReadbackItem("Dynamic Boost", reqDyn, verDyn, dynMatch, IsUnavailable: false, dynDetail));
+        }
+
+        // 4. CPU Caps (active power source)
+        string srcLabel = onAc ? "AC" : "DC";
+        string reqCpu = $"E{eff.ActiveSourceCpuCaps.ProcFreqMaxMHz}/P{eff.ActiveSourceCpuCaps.ProcFreqMax1MHz} ({srcLabel})";
+        if (!managingPlan)
+        {
+            items.Add(new ProfileReadbackItem("CPU Caps", reqCpu, "Unmanaged Plan", IsMatch: true, IsUnavailable: true, "Managed AorusControl plan inactive — profile CPU caps are not written."));
+        }
+        else if (!snap.Power.EcoreMaxFreqMHz.HasValue || !snap.Power.PcoreMaxFreqMHz.HasValue)
+        {
+            items.Add(new ProfileReadbackItem("CPU Caps", reqCpu, "Read Unavailable", IsMatch: false, IsUnavailable: true, "powercfg cap read-back unavailable."));
+        }
+        else
+        {
+            string verCpu = $"E{snap.Power.EcoreMaxFreqMHz.Value}/P{snap.Power.PcoreMaxFreqMHz.Value} ({srcLabel})";
+            bool cpuMatch = snap.Power.EcoreMaxFreqMHz.Value == eff.ActiveSourceCpuCaps.ProcFreqMaxMHz &&
+                            snap.Power.PcoreMaxFreqMHz.Value == eff.ActiveSourceCpuCaps.ProcFreqMax1MHz &&
+                            string.IsNullOrWhiteSpace(lastReconcile?.CpuCapWarning);
+            string cpuDetail = !string.IsNullOrWhiteSpace(lastReconcile?.CpuCapWarning)
+                ? lastReconcile!.CpuCapWarning!
+                : (cpuMatch ? "Active plan read-back matches desired caps." : "Active plan frequency caps differ from requested profile.");
+            items.Add(new ProfileReadbackItem("CPU Caps", reqCpu, verCpu, cpuMatch, IsUnavailable: false, cpuDetail));
+        }
+
+        bool anyMismatch = items.Any(i => !i.IsMatch && !i.IsUnavailable);
+        int unavailableCount = items.Count(i => i.IsUnavailable && !i.IsMatch);
+        string summary = anyMismatch
+            ? "MISMATCH: One or more hardware read-backs differ from requested profile state."
+            : (unavailableCount > 0
+                ? $"PARTIAL ({unavailableCount} read-back unavailable — run as Admin for full EC verification)"
+                : "VERIFIED: All live hardware read-backs match requested profile state.");
+
+        return new ProfileReadbackReport(items, anyMismatch, summary);
+    }
+
+    private static string FormatVerifiedEcFan(EcTelemetry ec)
+    {
+        if (ec.FixedFanStatus == 1)
+            return $"Fixed {ec.FixedFanSpeed?.ToString() ?? "--"}/229";
+        if (ec.AutoFanStatus == 1) return "Auto";
+        if (ec.StepFanStatus == 1) return "Step";
+        if (ec.NvThermalTarget == 1) return "Quiet";
+        return "Normal";
+    }
+
+    private static bool IsEcFanMatching(EcTelemetry ec, HardwareDesiredState desired)
+    {
+        if (desired.DesiredFanMode == FanProfileMode.Fixed && desired.DesiredFixedFanDuty.HasValue)
+            return ec.FixedFanStatus == 1 && ec.FixedFanSpeed == desired.DesiredFixedFanDuty.Value;
+        if (desired.DesiredFanMode == FanProfileMode.Auto)
+            return ec.AutoFanStatus == 1 && ec.FixedFanStatus == 0;
+        if (desired.DesiredFanMode == FanProfileMode.Step)
+            return ec.StepFanStatus == 1 && ec.FixedFanStatus == 0;
+        if (desired.DesiredFanMode == FanProfileMode.Quiet)
+            return ec.NvThermalTarget == 1 && ec.FixedFanStatus == 0 && ec.AutoFanStatus == 0 && ec.StepFanStatus == 0;
+        return ec.FixedFanStatus == 0 && ec.AutoFanStatus == 0 && ec.StepFanStatus == 0 && ec.NvThermalTarget == 0;
+    }
 }

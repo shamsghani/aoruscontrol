@@ -614,7 +614,7 @@ internal static class Program
         Console.WriteLine();
         Console.WriteLine("[HWiNFO64 Shared Memory]");
         if (s.Hwinfo.IsAvailable)
-            Console.WriteLine($"  Pkg/CoreMax: {s.Hwinfo.CpuPackageTempC} C / {s.Hwinfo.CoreMaxTempC} C | PkgPower={s.Hwinfo.CpuPackagePowerW} W | GPU Hotspot={s.Hwinfo.GpuHotspotTempC} C | Flags={s.Hwinfo.ThrottleSummary}");
+            Console.WriteLine($"  Pkg/CoreMax: {s.Hwinfo.CpuPackageTempC} C / {s.Hwinfo.CoreMaxTempC} C | PkgPower={s.Hwinfo.CpuPackagePowerW} W | GPU Hotspot={s.Hwinfo.GpuHotspotTempC} C | GPU MemJunc={s.Hwinfo.GpuMemoryJunctionTempC} C | Flags={s.Hwinfo.ThrottleSummary}");
         else
             Console.WriteLine($"  Status     : {s.Hwinfo.Error}");
         Console.WriteLine();

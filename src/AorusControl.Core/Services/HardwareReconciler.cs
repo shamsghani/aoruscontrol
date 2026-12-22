@@ -41,8 +41,12 @@ public interface IReconcilerHardwareAdapter
 
     bool GetActivePlan(out Guid guid, out string name);
     PlanEnsureResult EnsureAndActivateManagedPlan(string basePlanName, string? fallbackOriginalGuid);
+    PlanEnsureResult RecloneManagedPlan(string basePlanName, string? fallbackOriginalGuid);
+    bool RestoreOriginalPlan(Guid originalPlanGuid, out string message);
     CpuCapApplyResult ApplyFrequencyCaps(Guid planGuid, bool onAc, CpuFreqCapProfile effectiveCaps);
     (CpuCapApplyResult Ac, CpuCapApplyResult Dc) ApplyProfileBothSources(Guid planGuid, CpuFreqCapProfile acProfile, CpuFreqCapProfile dcProfile);
+
+    ChargeWriteResult SetBatteryChargeLimit(int? stopPercent);
 
     GpuClockActionResult LockGpuClocks(int minMHz, int maxMHz);
     GpuClockActionResult ResetGpuClocks();
@@ -90,10 +94,19 @@ public sealed class LiveReconcilerHardwareAdapter : IReconcilerHardwareAdapter
     public bool GetActivePlan(out Guid guid, out string name) => _powerCtrl.GetActivePlan(out guid, out name);
     public PlanEnsureResult EnsureAndActivateManagedPlan(string basePlanName, string? fallbackOriginalGuid) =>
         _powerCtrl.EnsureAndActivateAorusPlan(basePlanName, forceReclone: false, fallbackOriginalGuid: fallbackOriginalGuid);
+    public PlanEnsureResult RecloneManagedPlan(string basePlanName, string? fallbackOriginalGuid) =>
+        _powerCtrl.EnsureAndActivateAorusPlan(basePlanName, forceReclone: true, fallbackOriginalGuid: fallbackOriginalGuid);
+    public bool RestoreOriginalPlan(Guid originalPlanGuid, out string message) =>
+        WindowsPowerController.RestorePlan(originalPlanGuid, out message);
     public CpuCapApplyResult ApplyFrequencyCaps(Guid planGuid, bool onAc, CpuFreqCapProfile effectiveCaps) =>
         _powerCtrl.ApplyFrequencyCaps(planGuid, onAc, effectiveCaps);
     public (CpuCapApplyResult Ac, CpuCapApplyResult Dc) ApplyProfileBothSources(Guid planGuid, CpuFreqCapProfile acProfile, CpuFreqCapProfile dcProfile) =>
         _powerCtrl.ApplyProfileBothSources(planGuid, acProfile, dcProfile);
+
+    public ChargeWriteResult SetBatteryChargeLimit(int? stopPercent) =>
+        stopPercent.HasValue
+            ? _wmiWriter.SetChargeLimit(stopPercent.Value, _wmiReader)
+            : _wmiWriter.SetFullCapacity(_wmiReader);
 
     public GpuClockActionResult LockGpuClocks(int minMHz, int maxMHz) => GpuClockController.LockGpuClocks(minMHz, maxMHz, _gpuMarkerPath);
     public GpuClockActionResult ResetGpuClocks() => GpuClockController.ResetGpuClocks(_gpuMarkerPath);
@@ -825,7 +838,7 @@ public sealed class HardwareReconciler : IDisposable
             return false;
 
         ApplyActiveCpuCapsInternal(desired, onAc, basePlanName, autoReclaimExternalPlan, nowUtc, forceWrite: planMismatch, notes, out warning);
-        SyncWatchdog(desired.EffectiveAcCpuCaps, desired.EffectiveDcCpuCaps);
+        SyncWatchdog(desired.NormalAcCpuCaps, desired.NormalDcCpuCaps);
         return true;
     }
 
@@ -948,7 +961,7 @@ public sealed class HardwareReconciler : IDisposable
             return false;
         }
 
-        if (PreservedExternalTurbo && desired.DesiredFanMode != FanProfileMode.Fixed)
+        if (PreservedExternalTurbo && (!desired.PreserveExternalTurbo || desired.DesiredFanMode != FanProfileMode.Fixed))
         {
             PreservedExternalTurbo = false;
             BaselineFixedFanStatus = realEc.FixedFanStatus ?? 0;
@@ -1097,6 +1110,56 @@ public sealed class HardwareReconciler : IDisposable
     {
         _adapter.SyncWatchdogState(BuildOwnershipSnapshot(normalAcCaps, normalDcCaps));
     }
+
+    public PlanEnsureResult EnsureAndActivateManagedPlan(string basePlanName, string? fallbackOriginalGuid) =>
+        RunSerialized(() =>
+        {
+            PlanEnsureResult res = _adapter.EnsureAndActivateManagedPlan(basePlanName, fallbackOriginalGuid);
+            if (res.Success && res.ManagedPlanGuid != Guid.Empty)
+            {
+                ManagedPlanGuid = res.ManagedPlanGuid;
+                if (OriginalPlanGuid == Guid.Empty && res.OriginalPlanGuid != Guid.Empty)
+                    OriginalPlanGuid = res.OriginalPlanGuid;
+            }
+            return res;
+        });
+
+    public PlanEnsureResult RecloneManagedPlan(string basePlanName, string? fallbackOriginalGuid) =>
+        RunSerialized(() =>
+        {
+            PlanEnsureResult res = _adapter.RecloneManagedPlan(basePlanName, fallbackOriginalGuid);
+            if (res.Success && res.ManagedPlanGuid != Guid.Empty)
+            {
+                ManagedPlanGuid = res.ManagedPlanGuid;
+                if (OriginalPlanGuid == Guid.Empty && res.OriginalPlanGuid != Guid.Empty)
+                    OriginalPlanGuid = res.OriginalPlanGuid;
+            }
+            return res;
+        });
+
+    public bool RestoreOriginalPlan(Guid originalPlanGuid, CpuFreqCapProfile normalAcCaps, CpuFreqCapProfile normalDcCaps, out string message)
+    {
+        var (ok, msg) = RunSerialized(() =>
+        {
+            if (ManagedPlanGuid != Guid.Empty)
+            {
+                _ = _adapter.ApplyProfileBothSources(ManagedPlanGuid, normalAcCaps, normalDcCaps);
+            }
+            CpuClampApplied = false;
+            AppliedCpuCaps = null;
+
+            if (originalPlanGuid == Guid.Empty)
+                return (true, "Original plan GUID not set — restored to unmanaged mode.");
+
+            bool restored = _adapter.RestoreOriginalPlan(originalPlanGuid, out string m);
+            return (restored, m);
+        });
+        message = msg;
+        return ok;
+    }
+
+    public ChargeWriteResult SetBatteryChargeLimit(int? stopPercent) =>
+        RunSerialized(() => _adapter.SetBatteryChargeLimit(stopPercent));
 
     private T RunSerialized<T>(Func<T> action)
     {

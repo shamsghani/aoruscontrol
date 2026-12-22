@@ -107,6 +107,7 @@ public sealed record HwinfoTelemetry
     public double? CoreMaxTempC { get; init; }
     public double? CpuPackagePowerW { get; init; }
     public double? GpuHotspotTempC { get; init; }
+    public double? GpuMemoryJunctionTempC { get; init; }
     public double? BatteryChargeRateW { get; init; }
     public bool? CoreThermalThrottling { get; init; }
     public bool? PackageThermalThrottling { get; init; }

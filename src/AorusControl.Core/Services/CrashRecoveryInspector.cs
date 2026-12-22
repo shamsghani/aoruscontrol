@@ -15,6 +15,20 @@ public sealed record UncleanShutdownReport(
     IReadOnlyList<string> LastRowSummaries,
     string Headline);
 
+public sealed record ForensicsSnapshot(
+    bool UncleanShutdownDetected,
+    long? Kp41RecordId,
+    DateTime? Kp41TimeLocal,
+    int BugcheckCode,
+    bool EventLogReadable,
+    string EventLogStatusNote,
+    int StaleWatchdogCount,
+    IReadOnlyList<string> StaleWatchdogFiles,
+    string? SessionCsvPath,
+    IReadOnlyList<string> LastRowSummaries,
+    IReadOnlyList<string> NonAdminLimitations,
+    string Headline);
+
 /// <summary>
 /// Detects real unclean shutdowns (Windows Kernel-Power Event 41 excluding Fast Startup
 /// 0xC00000D4 SleepInProgress=6 false alarms) and surfaces the last flushed CSV rows.
@@ -154,7 +168,77 @@ public static class CrashRecoveryInspector
         return result;
     }
 
-    private static (long RecordId, DateTime TimeLocal, int BugcheckCode)? QueryLatestRealKp41()
+    public static ForensicsSnapshot InspectForensics(string logsDir, int currentPid, bool isAdmin, int tailRows = 5)
+    {
+        if (!string.IsNullOrWhiteSpace(logsDir))
+            Directory.CreateDirectory(logsDir);
+
+        string ackPath = Path.Combine(logsDir, "last-ack-kp41.txt");
+        string sessionPath = Path.Combine(logsDir, "last-session.json");
+        long? ackedRecordId = TryReadAckRecordId(ackPath);
+        LoggingSessionMarker? marker = TryReadSessionMarker(sessionPath);
+
+        var (latestRealKp41, eventLogReadable, eventLogNote) = QueryLatestRealKp41WithStatus();
+        bool unclosedLog = marker is { CleanStop: false } && !string.IsNullOrEmpty(marker.CsvPath) && File.Exists(marker.CsvPath);
+        if (!ackedRecordId.HasValue && latestRealKp41.HasValue)
+        {
+            bool recentCrash = (DateTime.Now - latestRealKp41.Value.TimeLocal).TotalHours <= 12.0;
+            if (!unclosedLog && !recentCrash)
+            {
+                WriteAckRecordId(ackPath, latestRealKp41.Value.RecordId);
+                ackedRecordId = latestRealKp41.Value.RecordId;
+            }
+        }
+        bool newKp41 = latestRealKp41.HasValue && (!ackedRecordId.HasValue || latestRealKp41.Value.RecordId > ackedRecordId.Value);
+
+        var staleStates = WatchdogProtocol.FindStaleUnrecoveredStates(logsDir, currentPid);
+        var staleFiles = staleStates.Select(s => Path.GetFileName(s.StatePath)).ToList();
+
+        string? csvPath = ResolveSessionCsv(logsDir, marker, latestRealKp41?.TimeLocal);
+        IReadOnlyList<string> lastRows = !string.IsNullOrEmpty(csvPath) && File.Exists(csvPath)
+            ? ParseLastCsvRows(csvPath, tailRows)
+            : [];
+
+        var limits = new List<string>();
+        if (!isAdmin)
+        {
+            limits.Add("EC WMI sensors & fan flags cannot be read without Administrator.");
+            limits.Add("Stale watchdog hardware failsafe restore requires Administrator.");
+            limits.Add("Managed power plan cap inspection/scrubbing requires Administrator.");
+        }
+        if (!eventLogReadable)
+        {
+            limits.Add($"System Event Log (Kernel-Power 41) unavailable: {eventLogNote}");
+        }
+
+        bool detected = newKp41 || unclosedLog || staleFiles.Count > 0;
+        string headline = newKp41
+            ? $"Unclean shutdown detected (KP-41 {latestRealKp41!.Value.TimeLocal:yyyy-MM-dd HH:mm:ss}, BugCheck={latestRealKp41.Value.BugcheckCode}, Rec={latestRealKp41.Value.RecordId})."
+            : (staleFiles.Count > 0
+                ? $"{staleFiles.Count} stale unrecovered watchdog state file(s) found."
+                : (unclosedLog
+                    ? $"Previous logging session ended without Stop ({Path.GetFileName(csvPath)})."
+                    : "No new unclean shutdown or stale watchdog state detected."));
+
+        return new ForensicsSnapshot(
+            UncleanShutdownDetected: detected,
+            Kp41RecordId: latestRealKp41?.RecordId,
+            Kp41TimeLocal: latestRealKp41?.TimeLocal,
+            BugcheckCode: latestRealKp41?.BugcheckCode ?? 0,
+            EventLogReadable: eventLogReadable,
+            EventLogStatusNote: eventLogNote,
+            StaleWatchdogCount: staleFiles.Count,
+            StaleWatchdogFiles: staleFiles,
+            SessionCsvPath: csvPath,
+            LastRowSummaries: lastRows,
+            NonAdminLimitations: limits,
+            Headline: headline);
+    }
+
+    private static (long RecordId, DateTime TimeLocal, int BugcheckCode)? QueryLatestRealKp41() =>
+        QueryLatestRealKp41WithStatus().Event;
+
+    private static ((long RecordId, DateTime TimeLocal, int BugcheckCode)? Event, bool Readable, string StatusNote) QueryLatestRealKp41WithStatus()
     {
         try
         {
@@ -166,13 +250,24 @@ public static class CrashRecoveryInspector
                 RedirectStandardError = true,
                 UseShellExecute = false,
                 CreateNoWindow = true,
-                StandardOutputEncoding = Encoding.UTF8
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8
             });
-            if (proc == null) return null;
+            if (proc == null) return (null, false, "Failed to start wevtutil.");
             string stdout = proc.StandardOutput.ReadToEnd();
-            _ = proc.WaitForExit(5000);
-            if (proc.ExitCode != 0 || string.IsNullOrWhiteSpace(stdout))
-                return null;
+            string stderr = proc.StandardError.ReadToEnd();
+            if (!proc.WaitForExit(5000))
+            {
+                try { proc.Kill(); } catch { /* ignore */ }
+                return (null, false, "wevtutil timed out after 5 s.");
+            }
+            if (proc.ExitCode != 0)
+            {
+                string err = string.IsNullOrWhiteSpace(stderr) ? $"exit code {proc.ExitCode}" : stderr.Trim();
+                return (null, false, err);
+            }
+            if (string.IsNullOrWhiteSpace(stdout))
+                return (null, true, "Event Log readable — 0 Kernel-Power 41 events in last 30.");
 
             XDocument doc = XDocument.Parse($"<Events>{stdout}</Events>");
             foreach (XElement ev in doc.Root!.Elements())
@@ -200,15 +295,14 @@ public static class CrashRecoveryInspector
                     ? parsedUtc.ToLocalTime()
                     : DateTime.Now;
 
-                return (recId, localTime, bugcheck);
+                return ((recId, localTime, bugcheck), true, $"Event Log readable (latest real KP-41: {localTime:yyyy-MM-dd HH:mm:ss}, Rec={recId}).");
             }
+            return (null, true, "Event Log readable — no real KP-41 events (Fast Startup false alarms excluded).");
         }
-        catch
+        catch (Exception ex)
         {
-            // Event log unavailable or denied
+            return (null, false, ex.Message);
         }
-
-        return null;
     }
 
     private static string? ResolveSessionCsv(string logsDir, LoggingSessionMarker? marker, DateTime? kp41TimeLocal)

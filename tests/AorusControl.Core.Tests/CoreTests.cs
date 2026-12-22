@@ -63,19 +63,12 @@ internal static class Program
         Run("Governor_SensitivityOnSyntheticThermalRamps", Governor_SensitivityOnSyntheticThermalRamps);
         Run("SessionAnalyzer_ReplaysLegacyDec10GpuCsvFormats", SessionAnalyzer_ReplaysLegacyDec10GpuCsvFormats);
         Run("GovernorFloors_EnforcesCpuAndGpuMinimumClamps", GovernorFloors_EnforcesCpuAndGpuMinimumClamps);
-        Run("GovernorExecutor_WarningClampStepDownReleaseFullLifecycle", GovernorExecutor_WarningClampStepDownReleaseFullLifecycle);
-        Run("GovernorExecutor_RejectsCpuClampWhenManagedPlanNotActiveAndReclaims", GovernorExecutor_RejectsCpuClampWhenManagedPlanNotActiveAndReclaims);
-        Run("GovernorExecutor_PreservesPreExistingTurboFixedFansOnStepDown", GovernorExecutor_PreservesPreExistingTurboFixedFansOnStepDown);
-        Run("GovernorExecutor_DetectsExternalFanDriftAndReassertsWithWarning", GovernorExecutor_DetectsExternalFanDriftAndReassertsWithWarning);
-        Run("GovernorExecutor_ReleasesAllOverridesOnSensorFaultAndWatchdogDeath", GovernorExecutor_ReleasesAllOverridesOnSensorFaultAndWatchdogDeath);
-        Run("GovernorExecutor_HandlesAcBatteryAndResumeMidClampStatelessly", GovernorExecutor_HandlesAcBatteryAndResumeMidClampStatelessly);
         Run("SimulatedSensorOverride_OverridesGovernorInputsWithoutTouchingRealSensors", SimulatedSensorOverride_OverridesGovernorInputsWithoutTouchingRealSensors);
         Run("SimulatedSensorOverride_DithersNonFreezePresetsForFullStepDownAndStillFaultsOnFreeze", SimulatedSensorOverride_DithersNonFreezePresetsForFullStepDownAndStillFaultsOnFreeze);
         Run("WatchdogProtocol_ConcurrentSaveAndLoadDoesNotThrow", WatchdogProtocol_ConcurrentSaveAndLoadDoesNotThrow);
         Run("Governor_SteadyStateDualPlateauWithLivePowerDoesNotFalseFault", Governor_SteadyStateDualPlateauWithLivePowerDoesNotFalseFault);
         Run("Governor_AutoRecoveryFromHighTempFreezeClearsStaleBuffer", Governor_AutoRecoveryFromHighTempFreezeClearsStaleBuffer);
         Run("Governor_FormatActionSummaryUsesActiveVerbsAndLoggerThrottlesFaultHeartbeats", Governor_FormatActionSummaryUsesActiveVerbsAndLoggerThrottlesFaultHeartbeats);
-        Run("GovernorExecutor_UnverifiedWriteStillClaimsOwnershipAndRestoresBothAcDcCaps", GovernorExecutor_UnverifiedWriteStillClaimsOwnershipAndRestoresBothAcDcCaps);
         Run("WatchdogProtocol_FindsStaleStatesAndRetriesJsonException", WatchdogProtocol_FindsStaleStatesAndRetriesJsonException);
         Run("AppSettingsStore_SanitizesGovernorFloorsAndPersistsGpuClampMHz", AppSettingsStore_SanitizesGovernorFloorsAndPersistsGpuClampMHz);
         Run("SimulatedSensorOverride_BoundaryTempsHoldExactFilteredValues", SimulatedSensorOverride_BoundaryTempsHoldExactFilteredValues);
@@ -124,6 +117,25 @@ internal static class Program
         Run("HardwareReconciler_LadderDutyTransitionsRaiseZeroFalseExternalFanDrift", HardwareReconciler_LadderDutyTransitionsRaiseZeroFalseExternalFanDrift);
         Run("HardwareReconciler_DeterministicPauseHookFiresAfterWriteAheadAndBeforeWrite", HardwareReconciler_DeterministicPauseHookFiresAfterWriteAheadAndBeforeWrite);
         Run("Hardening_ManagedPlanBothSourcesAndWatchdogNormalCapsRestoreBeforeOriginalPlan", Hardening_ManagedPlanBothSourcesAndWatchdogNormalCapsRestoreBeforeOriginalPlan);
+        Run("HardwareReconciler_RejectsCpuClampWhenManagedPlanNotActiveAndReclaims", HardwareReconciler_RejectsCpuClampWhenManagedPlanNotActiveAndReclaims);
+        Run("AppCoordinator_MidWarningExternalTurboDropClaimsOwnershipAndApplies229", AppCoordinator_MidWarningExternalTurboDropClaimsOwnershipAndApplies229);
+        Run("HardwareReconciler_UnverifiedWriteStillClaimsOwnershipAndAvoidsRetrySpam", HardwareReconciler_UnverifiedWriteStillClaimsOwnershipAndAvoidsRetrySpam);
+        Run("HwinfoAndCsv_LogsGpuMemoryJunctionWithoutTriggeringThermalGuardCutoff", HwinfoAndCsv_LogsGpuMemoryJunctionWithoutTriggeringThermalGuardCutoff);
+        Run("ProfileSafetyMatrixMapper_MatchesProfileSafetyFloorAndDynamicTrackerForEveryCell", ProfileSafetyMatrixMapper_MatchesProfileSafetyFloorAndDynamicTrackerForEveryCell);
+        Run("ProfileReadbackVerifier_FlagsFanGpuDynBoostAndCpuCapMismatches", ProfileReadbackVerifier_FlagsFanGpuDynBoostAndCpuCapMismatches);
+        Run("AppCoordinator_ReleaseAllOverridesRestoresBaselineAndResetsSessionProfile", AppCoordinator_ReleaseAllOverridesRestoresBaselineAndResetsSessionProfile);
+        Run("GovernorThresholdValidator_ValidatesSetAtomicallyAndRejectsInvalidOrdering", GovernorThresholdValidator_ValidatesSetAtomicallyAndRejectsInvalidOrdering);
+        Run("TestSessionGuardController_OverridesNonPersistedAndRestoresBaselineOnExit", TestSessionGuardController_OverridesNonPersistedAndRestoresBaselineOnExit);
+        Run("LogHygieneService_ScansAndPlansAgeAndSizeCleanupExcludingActiveAndProtectedFiles", LogHygieneService_ScansAndPlansAgeAndSizeCleanupExcludingActiveAndProtectedFiles);
+        Run("CrashRecoveryInspector_InspectForensicsReportsStaleWatchdogsLastRowsAndNonAdminLimitations", CrashRecoveryInspector_InspectForensicsReportsStaleWatchdogsLastRowsAndNonAdminLimitations);
+        Run("SessionAnalyzer_BackgroundLargeCsvFullCutoffScanDoesNotBlockCaller", SessionAnalyzer_BackgroundLargeCsvFullCutoffScanDoesNotBlockCaller);
+        Run("SessionAnalyzer_Streaming30000RowCsvMatchesExactCountsWithBoundedMemory", SessionAnalyzer_Streaming30000RowCsvMatchesExactCountsWithBoundedMemory);
+        Run("AppCoordinator_ManagedPlanLifecycleRoutesExclusivelyThroughReconcilerAdapter", AppCoordinator_ManagedPlanLifecycleRoutesExclusivelyThroughReconcilerAdapter);
+        Run("AppCoordinator_BatteryChargeLimitRoutesThroughReconcilerWithReadbackAndNoWatchdog", AppCoordinator_BatteryChargeLimitRoutesThroughReconcilerWithReadbackAndNoWatchdog);
+        Run("PowerBattery_ChargeReadbackMismatchDetectedWhenActualDiffersFromRequested", PowerBattery_ChargeReadbackMismatchDetectedWhenActualDiffersFromRequested);
+        Run("HardwareReconciler_ClampHardSyncsNormalCapsNotClampedCapsToWatchdog", HardwareReconciler_ClampHardSyncsNormalCapsNotClampedCapsToWatchdog);
+        Run("WatchdogProtocol_ResolveHeartbeatFileNameReplacesJsonWithTxt", WatchdogProtocol_ResolveHeartbeatFileNameReplacesJsonWithTxt);
+        Run("CrashRecoveryInspector_InspectForensicsSeedsOldKp41OnFirstRun", CrashRecoveryInspector_InspectForensicsSeedsOldKp41OnFirstRun);
 
         Console.WriteLine();
         Console.WriteLine($"Tests complete: {_passed} passed, {_failed} failed.");
@@ -1536,135 +1548,6 @@ internal static class Program
         }
     }
 
-    private sealed class FakeGovernorHardwareAdapter : IGovernorHardwareAdapter
-    {
-        public Guid ManagedGuid { get; set; } = Guid.Parse("11111111-1111-1111-1111-111111111111");
-        public Guid ActiveGuid { get; set; } = Guid.Parse("11111111-1111-1111-1111-111111111111");
-        public bool AllowAutoReclaim { get; set; } = true;
-        public int? FixedFanDuty { get; private set; }
-        public bool FixedFanActive { get; private set; }
-        public CpuFreqCapProfile? AppliedCaps { get; private set; }
-        public CpuFreqCapProfile? AppliedAcCaps { get; private set; }
-        public CpuFreqCapProfile? AppliedDcCaps { get; private set; }
-        public bool AppliedCapsOnAc { get; private set; }
-        public bool GpuLocked { get; private set; }
-        public int? GpuMaxMHz { get; private set; }
-        public bool SimulateUnverifiedWrites { get; set; }
-        public int LastWatchdogBaseline { get; private set; }
-        public List<string> CallLog { get; } = [];
-        public List<(bool FanOwned, bool GpuLocked)> WatchdogFlagHistory { get; } = [];
-
-        public FanWriteResult SetFixedFans(int duty)
-        {
-            FixedFanActive = true;
-            FixedFanDuty = duty;
-            CallLog.Add($"SetFixedFans({duty})");
-            bool verified = !SimulateUnverifiedWrites;
-            return new FanWriteResult(true, verified, "SetFixedFans", 1, duty, duty, duty, 6400, 6100, verified ? $"Verified {duty}" : "Unverified");
-        }
-
-        public FanWriteResult ReleaseFixedFans()
-        {
-            FixedFanActive = false;
-            FixedFanDuty = 0;
-            CallLog.Add("ReleaseFixedFans");
-            return new FanWriteResult(true, true, "ReleaseFixedFans", 0, 0, 100, 100, 2400, 2300, "Verified release");
-        }
-
-        public bool GetActivePlan(out Guid guid, out string name)
-        {
-            guid = ActiveGuid;
-            name = ActiveGuid == ManagedGuid ? "AorusControl" : "ExternalPlan";
-            return true;
-        }
-
-        public PlanEnsureResult EnsureAndActivateManagedPlan(string basePlanName, string? fallbackOriginalGuid)
-        {
-            CallLog.Add($"EnsureAndActivateManagedPlan({basePlanName})");
-            if (!AllowAutoReclaim)
-                return new PlanEnsureResult(false, Guid.Empty, "ExternalPlan", ManagedGuid, false, "Blocked reclaim");
-
-            ActiveGuid = ManagedGuid;
-            return new PlanEnsureResult(true, Guid.Parse("22222222-2222-2222-2222-222222222222"), "Gaming", ManagedGuid, false, "Activated");
-        }
-
-        public CpuCapApplyResult ApplyFrequencyCaps(Guid planGuid, bool onAc, CpuFreqCapProfile effectiveCaps)
-        {
-            AppliedCapsOnAc = onAc;
-            AppliedCaps = effectiveCaps;
-            if (onAc) AppliedAcCaps = effectiveCaps; else AppliedDcCaps = effectiveCaps;
-            CallLog.Add($"ApplyFrequencyCaps({(onAc ? "AC" : "DC")},{effectiveCaps.ProcFreqMaxMHz}/{effectiveCaps.ProcFreqMax1MHz})");
-            bool verified = ActiveGuid == planGuid;
-            string msg = verified
-                ? $"Verified {(onAc ? "AC" : "DC")} caps on ACTIVE AorusControl: {effectiveCaps.ProcFreqMaxMHz}/{effectiveCaps.ProcFreqMax1MHz}"
-                : $"Active plan mismatch: {ActiveGuid}";
-            return new CpuCapApplyResult(true, verified, onAc, effectiveCaps.ProcFreqMaxMHz, effectiveCaps.ProcFreqMax1MHz, effectiveCaps.ProcFreqMaxMHz, effectiveCaps.ProcFreqMax1MHz, planGuid, msg);
-        }
-
-        public (CpuCapApplyResult Ac, CpuCapApplyResult Dc) ApplyProfileBothSources(Guid planGuid, CpuFreqCapProfile acProfile, CpuFreqCapProfile dcProfile)
-        {
-            AppliedAcCaps = acProfile;
-            AppliedDcCaps = dcProfile;
-            AppliedCaps = AppliedCapsOnAc ? acProfile : dcProfile;
-            CallLog.Add($"ApplyProfileBothSources(AC={acProfile.ProcFreqMaxMHz}/{acProfile.ProcFreqMax1MHz},DC={dcProfile.ProcFreqMaxMHz}/{dcProfile.ProcFreqMax1MHz})");
-            bool verified = ActiveGuid == planGuid;
-            var acRes = new CpuCapApplyResult(true, verified, true, acProfile.ProcFreqMaxMHz, acProfile.ProcFreqMax1MHz, acProfile.ProcFreqMaxMHz, acProfile.ProcFreqMax1MHz, planGuid, $"AC {acProfile.ProcFreqMaxMHz}/{acProfile.ProcFreqMax1MHz}");
-            var dcRes = new CpuCapApplyResult(true, verified, false, dcProfile.ProcFreqMaxMHz, dcProfile.ProcFreqMax1MHz, dcProfile.ProcFreqMaxMHz, dcProfile.ProcFreqMax1MHz, planGuid, $"DC {dcProfile.ProcFreqMaxMHz}/{dcProfile.ProcFreqMax1MHz}");
-            return (acRes, dcRes);
-        }
-
-        public GpuClockActionResult LockGpuClocks(int minMHz, int maxMHz)
-        {
-            GpuLocked = true;
-            GpuMaxMHz = maxMHz;
-            CallLog.Add($"LockGpuClocks({minMHz},{maxMHz})");
-            bool verified = !SimulateUnverifiedWrites;
-            return new GpuClockActionResult(true, verified, "lock", minMHz, maxMHz, new GpuClockStatus(true, verified ? 1200 : 1800, 1200, 8001, 3105, "P0", 60, 45.0, 95.0, 95.0, verified, null), $"Locked {minMHz}..{maxMHz}");
-        }
-
-        public GpuClockActionResult ResetGpuClocks()
-        {
-            GpuLocked = false;
-            GpuMaxMHz = null;
-            CallLog.Add("ResetGpuClocks");
-            return new GpuClockActionResult(true, true, "reset", null, null, null, "Reset");
-        }
-
-        public GpuClockStatus ReadGpuClockStatus() =>
-            new(true, GpuLocked ? 1200 : 210, 210, 405, 3105, GpuLocked ? "P0" : "P8", 50, 15.0, 95.0, 95.0, GpuLocked, null);
-
-        public void UpdateWatchdogFlags(bool fanOverrideOwned, bool gpuClocksLocked)
-        {
-            WatchdogFlagHistory.Add((fanOverrideOwned, gpuClocksLocked));
-            CallLog.Add($"WatchdogFlags(fan={fanOverrideOwned},gpu={gpuClocksLocked})");
-        }
-
-        public void UpdateWatchdogBaseline(int baselineFixedFanStatus)
-        {
-            LastWatchdogBaseline = baselineFixedFanStatus;
-            CallLog.Add($"WatchdogBaseline({baselineFixedFanStatus})");
-        }
-    }
-
-    private static GovernorEvaluation MakeEval(GovernorState prev, GovernorState curr, DateTime tUtc, string reason = "test") =>
-        new()
-        {
-            TimestampUtc = tUtc,
-            TimestampLocal = tUtc.ToLocalTime(),
-            PreviousState = prev,
-            State = curr,
-            StateChanged = prev != curr,
-            IntendedAction = curr switch
-            {
-                GovernorState.Warning => prev == GovernorState.Clamp ? GovernorAction.WouldStepDownToWarning : GovernorAction.WouldRampFans,
-                GovernorState.Clamp => GovernorAction.WouldClampPower,
-                GovernorState.SensorFault => GovernorAction.WouldRestoreFirmware,
-                _ => prev == GovernorState.Warning ? GovernorAction.WouldReleaseToNormal : GovernorAction.None
-            },
-            Reason = reason,
-            OnAcPower = true
-        };
-
     private static void GovernorFloors_EnforcesCpuAndGpuMinimumClamps()
     {
         CpuFreqCapProfile zeroClamp = WindowsPowerController.SanitizeGovernorClampCaps(new CpuFreqCapProfile(0, 0));
@@ -1678,205 +1561,6 @@ internal static class Program
         AssertEqual(GpuClockController.MinGovernorClampMaxMHz, GpuClockController.SanitizeGovernorClampMaxMHz(210));
         AssertEqual(GpuClockController.MaxGovernorClampMaxMHz, GpuClockController.SanitizeGovernorClampMaxMHz(3105));
         AssertEqual(1500, GpuClockController.SanitizeGovernorClampMaxMHz(1500));
-    }
-
-    private static void GovernorExecutor_WarningClampStepDownReleaseFullLifecycle()
-    {
-        var adapter = new FakeGovernorHardwareAdapter();
-        var exec = new GovernorActionExecutor(adapter);
-        var cfg = new CpuCapConfig();
-        var t0 = new DateTime(2026, 12, 15, 20, 0, 0, DateTimeKind.Utc);
-        var ecNormal = new EcTelemetry { IsAvailable = true, FixedFanStatus = 0, FixedFanSpeed = 0 };
-
-        exec.Arm(adapter.ManagedGuid, Guid.NewGuid(), ecNormal);
-        AssertEqual(true, exec.IsArmed);
-
-        // 1. Normal -> Warning: sets fixed fans 229, no CPU/GPU clamp
-        exec.Execute(MakeEval(GovernorState.Normal, GovernorState.Warning, t0), ecNormal, onAc: true, cfg, 1500, gccRunning: false, t0);
-        AssertEqual(true, exec.FanOverrideOwned);
-        AssertEqual(229, adapter.FixedFanDuty);
-        AssertEqual(false, exec.CpuClampApplied);
-        AssertEqual(false, exec.GpuLockApplied);
-
-        // 2. Warning -> Clamp: CPU E2000/P2400 + GPU 210..1500, watchdog GPU flag raised BEFORE lock
-        exec.Execute(MakeEval(GovernorState.Warning, GovernorState.Clamp, t0.AddSeconds(10)), ecNormal with { FixedFanStatus = 1, FixedFanSpeed = 229 }, onAc: true, cfg, 1500, gccRunning: false, t0.AddSeconds(10));
-        AssertEqual(true, exec.CpuClampApplied);
-        AssertEqual(2000, adapter.AppliedCaps!.ProcFreqMaxMHz);
-        AssertEqual(2400, adapter.AppliedCaps!.ProcFreqMax1MHz);
-        AssertEqual(true, exec.GpuLockApplied);
-        AssertEqual(1500, adapter.GpuMaxMHz);
-        int wdFlagIdx = adapter.CallLog.IndexOf("WatchdogFlags(fan=True,gpu=True)");
-        int lockIdx = adapter.CallLog.IndexOf("LockGpuClocks(210,1500)");
-        AssertTrue(wdFlagIdx >= 0 && lockIdx > wdFlagIdx, "Watchdog GpuClocksLocked must be recorded before nvidia-smi lock");
-
-        // 3. Clamp -> Warning: resets GPU, restores AC profile (2800/3600), keeps fans at 229
-        exec.Execute(MakeEval(GovernorState.Clamp, GovernorState.Warning, t0.AddSeconds(45)), ecNormal with { FixedFanStatus = 1, FixedFanSpeed = 229 }, onAc: true, cfg, 1500, gccRunning: false, t0.AddSeconds(45));
-        AssertEqual(false, exec.GpuLockApplied);
-        AssertEqual(false, exec.CpuClampApplied);
-        AssertEqual(2800, adapter.AppliedCaps!.ProcFreqMaxMHz);
-        AssertEqual(3600, adapter.AppliedCaps!.ProcFreqMax1MHz);
-        AssertEqual(true, exec.FanOverrideOwned);
-        AssertEqual(true, adapter.FixedFanActive);
-
-        // 4. Warning -> Normal: releases fans cleanly
-        exec.Execute(MakeEval(GovernorState.Warning, GovernorState.Normal, t0.AddSeconds(80)), ecNormal with { FixedFanStatus = 1, FixedFanSpeed = 229 }, onAc: true, cfg, 1500, gccRunning: false, t0.AddSeconds(80));
-        AssertEqual(false, exec.FanOverrideOwned);
-        AssertEqual(false, adapter.FixedFanActive);
-        AssertEqual("None", exec.ActiveOverridesSummary);
-    }
-
-    private static void GovernorExecutor_RejectsCpuClampWhenManagedPlanNotActiveAndReclaims()
-    {
-        var adapter = new FakeGovernorHardwareAdapter
-        {
-            ActiveGuid = Guid.Parse("99999999-9999-9999-9999-999999999999"),
-            AllowAutoReclaim = false
-        };
-        var exec = new GovernorActionExecutor(adapter);
-        var cfg = new CpuCapConfig();
-        var t0 = new DateTime(2026, 12, 15, 20, 0, 0, DateTimeKind.Utc);
-        var ecNormal = new EcTelemetry { IsAvailable = true, FixedFanStatus = 0, FixedFanSpeed = 0 };
-
-        exec.Arm(adapter.ManagedGuid, Guid.NewGuid(), ecNormal);
-        GovernorExecutionResult failed = exec.Execute(MakeEval(GovernorState.Warning, GovernorState.Clamp, t0), ecNormal, onAc: true, cfg, 1500, gccRunning: false, t0);
-        AssertEqual(false, exec.CpuClampApplied);
-        AssertTrue(!string.IsNullOrEmpty(failed.CpuClampWarning), "Expected warning when managed plan could not be activated");
-
-        // Now allow Auto-reclaim -> succeeds and reports CpuClampApplied=true only after active plan matches
-        adapter.AllowAutoReclaim = true;
-        GovernorExecutionResult ok = exec.Execute(MakeEval(GovernorState.Clamp, GovernorState.Clamp, t0.AddSeconds(2)), ecNormal with { FixedFanStatus = 1, FixedFanSpeed = 229 }, onAc: true, cfg, 1500, gccRunning: false, t0.AddSeconds(2));
-        AssertEqual(true, exec.CpuClampApplied);
-        AssertEqual(null, ok.CpuClampWarning);
-        AssertEqual(adapter.ManagedGuid, adapter.ActiveGuid);
-    }
-
-    private static void GovernorExecutor_PreservesPreExistingTurboFixedFansOnStepDown()
-    {
-        var adapter = new FakeGovernorHardwareAdapter();
-        var exec = new GovernorActionExecutor(adapter);
-        var cfg = new CpuCapConfig();
-        var t0 = new DateTime(2026, 12, 15, 20, 0, 0, DateTimeKind.Utc);
-        var ecTurbo = new EcTelemetry { IsAvailable = true, FixedFanStatus = 1, FixedFanSpeed = 229 };
-
-        exec.Arm(adapter.ManagedGuid, Guid.NewGuid(), ecTurbo);
-        exec.Execute(MakeEval(GovernorState.Normal, GovernorState.Warning, t0), ecTurbo, onAc: true, cfg, 1500, gccRunning: true, t0);
-        for (int s = 1; s <= 5; s++)
-        {
-            exec.Execute(MakeEval(GovernorState.Warning, GovernorState.Warning, t0.AddSeconds(s)), ecTurbo, onAc: true, cfg, 1500, gccRunning: true, t0.AddSeconds(s));
-            AssertEqual(false, exec.FanOverrideOwned, $"Should not claim fan ownership on tick {s}");
-            AssertEqual(true, exec.PreservedExternalTurbo, $"Should preserve external Turbo on tick {s}");
-        }
-        AssertTrue(!adapter.CallLog.Any(c => c.StartsWith("SetFixedFans", StringComparison.Ordinal)), "Should not overwrite existing Turbo 229");
-
-        exec.Execute(MakeEval(GovernorState.Warning, GovernorState.Normal, t0.AddSeconds(35)), ecTurbo, onAc: true, cfg, 1500, gccRunning: true, t0.AddSeconds(35));
-        AssertTrue(!adapter.CallLog.Contains("ReleaseFixedFans"), "Should not drop user's pre-existing Turbo to Normal");
-        AssertEqual(false, exec.PreservedExternalTurbo);
-
-        // If external Turbo drops mid-Warning, governor must take ownership and set FixedFans(229)
-        var adapter2 = new FakeGovernorHardwareAdapter();
-        var exec2 = new GovernorActionExecutor(adapter2);
-        exec2.Arm(adapter2.ManagedGuid, Guid.NewGuid(), ecTurbo);
-        exec2.Execute(MakeEval(GovernorState.Normal, GovernorState.Warning, t0), ecTurbo, onAc: true, cfg, 1500, gccRunning: true, t0);
-        exec2.Execute(
-            MakeEval(GovernorState.Warning, GovernorState.Warning, t0.AddSeconds(2)),
-            new EcTelemetry { IsAvailable = true, FixedFanStatus = 0, FixedFanSpeed = 0 },
-            onAc: true, cfg, 1500, gccRunning: true, t0.AddSeconds(2));
-        AssertEqual(false, exec2.PreservedExternalTurbo);
-        AssertEqual(true, exec2.FanOverrideOwned);
-        AssertEqual(1, adapter2.CallLog.Count(c => c == "SetFixedFans(229)"));
-    }
-
-    private static void GovernorExecutor_DetectsExternalFanDriftAndReassertsWithWarning()
-    {
-        var adapter = new FakeGovernorHardwareAdapter();
-        var exec = new GovernorActionExecutor(adapter);
-        var cfg = new CpuCapConfig();
-        var t0 = new DateTime(2026, 12, 15, 20, 0, 0, DateTimeKind.Utc);
-        var ecNormal = new EcTelemetry { IsAvailable = true, FixedFanStatus = 0, FixedFanSpeed = 0 };
-
-        exec.Arm(adapter.ManagedGuid, Guid.NewGuid(), ecNormal);
-        exec.Execute(MakeEval(GovernorState.Normal, GovernorState.Warning, t0), ecNormal, onAc: true, cfg, 1500, gccRunning: true, t0);
-        AssertEqual(true, exec.FanOverrideOwned);
-
-        // Simulate GCC flipping FixedFanStatus back to 0 mid-Warning
-        GovernorExecutionResult drift = exec.Execute(
-            MakeEval(GovernorState.Warning, GovernorState.Warning, t0.AddSeconds(5)),
-            new EcTelemetry { IsAvailable = true, FixedFanStatus = 0, FixedFanSpeed = 0 },
-            onAc: true, cfg, 1500, gccRunning: true, t0.AddSeconds(5));
-
-        AssertTrue(!string.IsNullOrEmpty(drift.ExternalFanWarning), "Expected external fan drift warning");
-        AssertTrue(drift.ExternalFanWarning!.Contains("GCC", StringComparison.Ordinal), "Expected GCC hint when GCC is running");
-        AssertEqual(2, adapter.CallLog.Count(c => c == "SetFixedFans(229)"));
-    }
-
-    private static void GovernorExecutor_ReleasesAllOverridesOnSensorFaultAndWatchdogDeath()
-    {
-        var adapter = new FakeGovernorHardwareAdapter();
-        var exec = new GovernorActionExecutor(adapter);
-        var cfg = new CpuCapConfig();
-        var t0 = new DateTime(2026, 12, 15, 20, 0, 0, DateTimeKind.Utc);
-        var ecNormal = new EcTelemetry { IsAvailable = true, FixedFanStatus = 0, FixedFanSpeed = 0 };
-
-        exec.Arm(adapter.ManagedGuid, Guid.NewGuid(), ecNormal);
-        exec.Execute(MakeEval(GovernorState.Warning, GovernorState.Clamp, t0), ecNormal, onAc: true, cfg, 1500, gccRunning: false, t0);
-        AssertEqual(true, exec.FanOverrideOwned);
-        AssertEqual(true, exec.CpuClampApplied);
-        AssertEqual(true, exec.GpuLockApplied);
-
-        // SensorFault releases everything
-        exec.Execute(MakeEval(GovernorState.Clamp, GovernorState.SensorFault, t0.AddSeconds(5), "EC frozen"), ecNormal with { FixedFanStatus = 1, FixedFanSpeed = 229 }, onAc: true, cfg, 1500, gccRunning: false, t0.AddSeconds(5));
-        AssertEqual(false, exec.FanOverrideOwned);
-        AssertEqual(false, exec.CpuClampApplied);
-        AssertEqual(false, exec.GpuLockApplied);
-        AssertEqual(false, adapter.FixedFanActive);
-        AssertEqual(false, adapter.GpuLocked);
-        AssertEqual(3600, adapter.AppliedCaps!.ProcFreqMax1MHz);
-
-        // Enter Clamp again, then kill watchdog unexpectedly -> releases all & disarms
-        exec.Execute(MakeEval(GovernorState.Normal, GovernorState.Clamp, t0.AddSeconds(10)), ecNormal, onAc: true, cfg, 1500, gccRunning: false, t0.AddSeconds(10));
-        GovernorExecutionResult wdRes = exec.OnWatchdogDiedUnexpectedly(onAc: true, cfg);
-        AssertEqual(true, wdRes.IsCriticalAlert);
-        AssertEqual(false, exec.IsArmed);
-        AssertEqual(false, exec.FanOverrideOwned);
-        AssertEqual(false, exec.CpuClampApplied);
-        AssertEqual(false, exec.GpuLockApplied);
-    }
-
-    private static void GovernorExecutor_HandlesAcBatteryAndResumeMidClampStatelessly()
-    {
-        var adapter = new FakeGovernorHardwareAdapter();
-        var exec = new GovernorActionExecutor(adapter);
-        var cfg = new CpuCapConfig
-        {
-            AcProfile = new CpuFreqCapProfile(2800, 3600),
-            BatteryProfile = new CpuFreqCapProfile(1800, 2200),
-            GovernorClamp = new CpuFreqCapProfile(2000, 2400)
-        };
-        var t0 = new DateTime(2026, 12, 15, 20, 0, 0, DateTimeKind.Utc);
-        var ecNormal = new EcTelemetry { IsAvailable = true, FixedFanStatus = 0, FixedFanSpeed = 0 };
-
-        exec.Arm(adapter.ManagedGuid, Guid.NewGuid(), ecNormal);
-        exec.Execute(MakeEval(GovernorState.Warning, GovernorState.Clamp, t0), ecNormal, onAc: true, cfg, 1500, gccRunning: false, t0);
-        AssertEqual(2000, adapter.AppliedCaps!.ProcFreqMaxMHz);
-        AssertEqual(2400, adapter.AppliedCaps!.ProcFreqMax1MHz);
-
-        // Unplug mid-Clamp: BatteryProfile(1800/2200) is stricter than Clamp(2000/2400) -> 1800/2200
-        exec.OnPowerSourceChanged(onAc: false, cfg, GovernorState.Clamp);
-        AssertEqual(1800, adapter.AppliedCaps!.ProcFreqMaxMHz);
-        AssertEqual(2200, adapter.AppliedCaps!.ProcFreqMax1MHz);
-
-        // Re-plug mid-Clamp: AC(2800/3600) vs Clamp(2000/2400) -> 2000/2400 without caching
-        exec.OnPowerSourceChanged(onAc: true, cfg, GovernorState.Clamp);
-        AssertEqual(2000, adapter.AppliedCaps!.ProcFreqMaxMHz);
-        AssertEqual(2400, adapter.AppliedCaps!.ProcFreqMax1MHz);
-
-        // Sleep cleared GPU/Fan hardware states -> OnSystemResume re-asserts
-        adapter.ResetGpuClocks();
-        adapter.ReleaseFixedFans();
-        exec.OnSystemResume(onAc: true, cfg, 1500, new EcTelemetry { IsAvailable = true, FixedFanStatus = 0, FixedFanSpeed = 0 }, GovernorState.Clamp);
-        AssertEqual(true, adapter.FixedFanActive);
-        AssertEqual(true, adapter.GpuLocked);
-        AssertEqual(1500, adapter.GpuMaxMHz);
     }
 
     private static void SimulatedSensorOverride_OverridesGovernorInputsWithoutTouchingRealSensors()
@@ -2098,45 +1782,6 @@ internal static class Program
             if (File.Exists(tempFile)) File.Delete(tempFile);
             if (File.Exists(tempFile + ".bak")) File.Delete(tempFile + ".bak");
         }
-    }
-
-    private static void GovernorExecutor_UnverifiedWriteStillClaimsOwnershipAndRestoresBothAcDcCaps()
-    {
-        var adapter = new FakeGovernorHardwareAdapter { SimulateUnverifiedWrites = true };
-        var exec = new GovernorActionExecutor(adapter);
-        var cfg = new CpuCapConfig
-        {
-            AcProfile = new CpuFreqCapProfile(2800, 3600),
-            BatteryProfile = new CpuFreqCapProfile(2200, 2800),
-            GovernorClamp = new CpuFreqCapProfile(2000, 2400)
-        };
-        var t0 = new DateTime(2026, 12, 16, 0, 30, 0, DateTimeKind.Utc);
-        var ecNormal = new EcTelemetry { IsAvailable = true, FixedFanStatus = 0, FixedFanSpeed = 0 };
-
-        exec.Arm(adapter.ManagedGuid, Guid.NewGuid(), ecNormal);
-        exec.Execute(MakeEval(GovernorState.Warning, GovernorState.Clamp, t0), ecNormal, onAc: true, cfg, 1500, gccRunning: false, t0);
-        // Ownership claimed despite unverified read-back, AND WatchdogFlags(fan=True) happened BEFORE SetFixedFans
-        AssertEqual(true, exec.FanOverrideOwned);
-        AssertEqual(false, exec.FanVerified);
-        AssertEqual(true, exec.GpuLockApplied);
-        AssertEqual(false, exec.GpuLockVerified);
-        int flagBeforeFan = adapter.CallLog.IndexOf("WatchdogFlags(fan=True,gpu=False)");
-        int setFansIdx = adapter.CallLog.IndexOf("SetFixedFans(229)");
-        AssertTrue(flagBeforeFan >= 0 && setFansIdx > flagBeforeFan, "Watchdog FixedFanOverrideOwned must be persisted before SetFixedFans");
-
-        // Second tick 1s later MUST NOT spam retries
-        exec.Execute(MakeEval(GovernorState.Clamp, GovernorState.Clamp, t0.AddSeconds(1)), ecNormal, onAc: true, cfg, 1500, gccRunning: false, t0.AddSeconds(1));
-        AssertEqual(1, adapter.CallLog.Count(c => c == "LockGpuClocks(210,1500)"));
-
-        // Switch to DC mid-Clamp then Disarm on DC -> BOTH AC and DC caps restored to profile
-        exec.OnPowerSourceChanged(onAc: false, cfg, GovernorState.Clamp);
-        exec.Disarm(onAc: false, cfg);
-        AssertEqual(false, exec.FanOverrideOwned);
-        AssertEqual(false, exec.GpuLockApplied);
-        AssertEqual(2800, adapter.AppliedAcCaps!.ProcFreqMaxMHz);
-        AssertEqual(3600, adapter.AppliedAcCaps!.ProcFreqMax1MHz);
-        AssertEqual(2200, adapter.AppliedDcCaps!.ProcFreqMaxMHz);
-        AssertEqual(2800, adapter.AppliedDcCaps!.ProcFreqMax1MHz);
     }
 
     private static void WatchdogProtocol_FindsStaleStatesAndRetriesJsonException()
@@ -3856,10 +3501,16 @@ internal static class Program
         public readonly List<byte> NvTgtCalls = [];
         public readonly List<byte> RestoredNvTgtBaselines = [];
         public readonly List<WatchdogOwnershipSnapshot> WatchdogSyncs = [];
+        public int ReclonePlanCount;
+        public int RestorePlanCount;
+        public readonly List<int?> ChargeLimitCalls = [];
+        public bool SimulateChargeMismatch;
 
         public Guid ManagedGuid = Guid.Parse("11111111-1111-1111-1111-111111111111");
         public Guid OriginalGuid = Guid.Parse("22222222-2222-2222-2222-222222222222");
         public Guid ActivePlanGuid = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        public bool AllowAutoReclaim = true;
+        public bool SimulateUnverifiedWrites;
         public bool FailNextGpuLock;
         public int? FailGpuLockMaxMHz;
         public int? FailFixedFanDuty;
@@ -3871,7 +3522,8 @@ internal static class Program
             SetFixedFanDuties.Add(duty);
             if (FailFixedFanDuty.HasValue && FailFixedFanDuty.Value == duty)
                 return new FanWriteResult(false, false, "set", 1, null, null, null, null, null, $"mock failed fixed {duty}");
-            return new FanWriteResult(true, true, "set", 1, duty, duty, duty, 6500, 6200, $"mock fixed {duty}");
+            bool verified = !SimulateUnverifiedWrites;
+            return new FanWriteResult(true, verified, "set", 1, duty, duty, duty, 6500, 6200, verified ? $"mock fixed {duty}" : $"mock unverified fixed {duty}");
         }
 
         public FanWriteResult ReleaseFixedFans()
@@ -3951,8 +3603,40 @@ internal static class Program
 
         public PlanEnsureResult EnsureAndActivateManagedPlan(string basePlanName, string? fallbackOriginalGuid)
         {
+            CallOrder.Add($"EnsureAndActivateManagedPlan({basePlanName})");
+            if (!AllowAutoReclaim)
+                return new PlanEnsureResult(false, Guid.Empty, "ExternalPlan", ManagedGuid, false, "Blocked reclaim");
+
             ActivePlanGuid = ManagedGuid;
             return new PlanEnsureResult(true, OriginalGuid, "Gaming (3.6GHz Cap)", ManagedGuid, false, "mock ensured");
+        }
+
+        public PlanEnsureResult RecloneManagedPlan(string basePlanName, string? fallbackOriginalGuid)
+        {
+            CallOrder.Add($"RecloneManagedPlan({basePlanName})");
+            ReclonePlanCount++;
+            ActivePlanGuid = ManagedGuid;
+            return new PlanEnsureResult(true, OriginalGuid, basePlanName, ManagedGuid, true, "mock recloned");
+        }
+
+        public bool RestoreOriginalPlan(Guid originalPlanGuid, out string message)
+        {
+            CallOrder.Add($"RestoreOriginalPlan({originalPlanGuid})");
+            RestorePlanCount++;
+            ActivePlanGuid = originalPlanGuid;
+            message = $"mock restored {originalPlanGuid}";
+            return true;
+        }
+
+        public ChargeWriteResult SetBatteryChargeLimit(int? stopPercent)
+        {
+            CallOrder.Add($"SetBatteryChargeLimit({stopPercent?.ToString() ?? "FULL"})");
+            ChargeLimitCalls.Add(stopPercent);
+            byte pol = stopPercent.HasValue ? GigabyteWmiWriter.ChargePolicyCustomStop : GigabyteWmiWriter.ChargePolicyFull;
+            byte stop = stopPercent.HasValue ? (byte)stopPercent.Value : GigabyteWmiWriter.FullCapacityStopArg;
+            int actualStop = SimulateChargeMismatch ? 80 : stop;
+            bool ok = GigabyteWmiWriter.VerifyChargeReadback(pol, stop, pol, actualStop);
+            return new ChargeWriteResult(true, ok, pol, stop, pol, actualStop, ok ? $"mock charge verified {stop}%" : $"mock mismatch expected {stop} got {actualStop}");
         }
 
         public CpuCapApplyResult ApplyFrequencyCaps(Guid planGuid, bool onAc, CpuFreqCapProfile effectiveCaps)
@@ -3980,7 +3664,8 @@ internal static class Program
                 FailNextGpuLock = false;
                 return new GpuClockActionResult(false, false, "lock", minMHz, maxMHz, null, "mock lock failure");
             }
-            return new GpuClockActionResult(true, true, "lock", minMHz, maxMHz, ClockStatusToReturn, $"mock locked {maxMHz}");
+            bool verified = !SimulateUnverifiedWrites;
+            return new GpuClockActionResult(true, verified, "lock", minMHz, maxMHz, ClockStatusToReturn, verified ? $"mock locked {maxMHz}" : $"mock unverified locked {maxMHz}");
         }
 
         public GpuClockActionResult ResetGpuClocks()
@@ -4886,6 +4571,150 @@ internal static class Program
         }
     }
 
+    private static void HardwareReconciler_RejectsCpuClampWhenManagedPlanNotActiveAndReclaims()
+    {
+        var adapter = new FakeReconcilerAdapter
+        {
+            ActivePlanGuid = Guid.Parse("99999999-9999-9999-9999-999999999999"),
+            AllowAutoReclaim = false
+        };
+        using var rec = new HardwareReconciler(adapter, UniqueTestMutex());
+        var settings = AppSettingsV2.CreateDefault();
+        var fs = ProfileSafetyFloor.ResolveStatic(PowerProfileId.Performance, FanProfileMode.Normal, 180);
+        var clampEv = new GovernorEvaluation { State = GovernorState.Clamp, ClampTier = GovernorClampTier.Hard, StateChanged = true };
+        var ecNormal = new EcTelemetry { IsAvailable = true, FixedFanStatus = 0, FixedFanSpeed = 0 };
+        DateTime t0 = new(2026, 12, 21, 0, 0, 0, DateTimeKind.Utc);
+        HardwareDesiredState desired = HardwareDesiredStateResolver.Resolve(settings, true, fs, clampEv, true, true, false);
+
+        ReconcileResult failed = rec.Reconcile(desired, ecNormal, true, settings.BasePlanName, autoReclaimExternalPlan: false, false, t0, clampEv);
+        AssertEqual(false, rec.CpuClampApplied, "CpuClampApplied must remain false when managed plan cannot be activated");
+        AssertTrue(!string.IsNullOrEmpty(failed.CpuCapWarning), "Expected CpuCapWarning when managed plan not active");
+
+        adapter.AllowAutoReclaim = true;
+        ReconcileResult ok = rec.Reconcile(desired, ecNormal with { FixedFanStatus = 1, FixedFanSpeed = 229 }, true, settings.BasePlanName, autoReclaimExternalPlan: true, false, t0.AddSeconds(3), clampEv);
+        AssertEqual(true, rec.CpuClampApplied, "CpuClampApplied must become true once managed plan is reclaimed");
+        AssertEqual<string?>(null, ok.CpuCapWarning, "Expected CpuCapWarning cleared after reclaim");
+        AssertEqual(adapter.ManagedGuid, adapter.ActivePlanGuid);
+    }
+
+    private static void AppCoordinator_MidWarningExternalTurboDropClaimsOwnershipAndApplies229()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), $"aorus-turbodrop-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string statePath = Path.Combine(dir, "wd-state.json");
+            string hbPath = Path.Combine(dir, "wd-hb.txt");
+            var fakeWd = new FakeWatchdogController();
+            var adapter = new FakeReconcilerAdapter();
+            var t0 = new DateTime(2026, 12, 21, 0, 10, 0, DateTimeKind.Utc);
+            var wd = new WatchdogSupervisor(fakeWd, statePath, hbPath, "mock-wd.exe", Environment.ProcessId, t0, timeoutMs: 10000);
+            using var rec = new HardwareReconciler(adapter, UniqueTestMutex());
+            using var coord = new AppCoordinator(AppSettingsV2.CreateDefault(), rec, wd, statePath);
+
+            var ecTurbo = new EcTelemetry { IsAvailable = true, CpuTempC = 89, GpuTempC = 72, FixedFanStatus = 1, FixedFanSpeed = 229 };
+            var gpuLoad = new GpuTelemetry { IsAvailable = true, TempC = 72, PowerWatts = 80.0 };
+
+            AssertTrue(coord.ArmGovernor(adapter.ManagedGuid, adapter.OriginalGuid, ecTurbo, t0, out string? armErr), $"Arm failed: {armErr}");
+            coord.Tick(t0.AddSeconds(1), ecTurbo, gpuLoad, null, ecTurbo, gpuLoad, null, true, true, false);
+            coord.Tick(t0.AddSeconds(2), ecTurbo, gpuLoad, null, ecTurbo, gpuLoad, null, true, true, false);
+            AssertEqual(GovernorState.Warning, coord.Governor.State);
+            AssertEqual(true, coord.Reconciler.PreservedExternalTurbo, "Pre-existing Turbo 229 should be preserved");
+            AssertEqual(false, coord.Reconciler.FixedFanOverrideOwned, "Must not claim fan ownership while Turbo 229 is active");
+            AssertEqual(0, adapter.SetFixedFanDuties.Count, "Must not overwrite active external Turbo 229");
+
+            // Drop external Turbo mid-Warning -> must immediately clear preservation, claim ownership, and write FixedFans(229)
+            var ecDropped = ecTurbo with { FixedFanStatus = 0, FixedFanSpeed = 0 };
+            coord.Tick(t0.AddSeconds(4), ecDropped, gpuLoad, null, ecTurbo, gpuLoad, null, true, true, false);
+            AssertEqual(GovernorState.Warning, coord.Governor.State);
+            AssertEqual(false, coord.Reconciler.PreservedExternalTurbo, "PreservedExternalTurbo must clear when GCC drops Turbo mid-Warning");
+            AssertEqual(true, coord.Reconciler.FixedFanOverrideOwned, "Must claim fan ownership after Turbo drops mid-Warning");
+            AssertEqual(1, adapter.SetFixedFanDuties.Count, "Expected exactly one SetFixedFans(229) write after Turbo drop");
+            AssertEqual(229, adapter.SetFixedFanDuties[0]);
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    private static void HardwareReconciler_UnverifiedWriteStillClaimsOwnershipAndAvoidsRetrySpam()
+    {
+        var adapter = new FakeReconcilerAdapter { SimulateUnverifiedWrites = true };
+        using var rec = new HardwareReconciler(adapter, UniqueTestMutex());
+        var settings = AppSettingsV2.CreateDefault();
+        var fs = ProfileSafetyFloor.ResolveStatic(PowerProfileId.Performance, FanProfileMode.Normal, 180);
+        var clampEv = new GovernorEvaluation { State = GovernorState.Clamp, ClampTier = GovernorClampTier.Hard, StateChanged = true };
+        var ecNormal = new EcTelemetry { IsAvailable = true, FixedFanStatus = 0, FixedFanSpeed = 0 };
+        DateTime t0 = new(2026, 12, 21, 0, 20, 0, DateTimeKind.Utc);
+        HardwareDesiredState desired = HardwareDesiredStateResolver.Resolve(settings, true, fs, clampEv, true, true, false);
+
+        rec.Reconcile(desired, ecNormal, true, settings.BasePlanName, true, false, t0, clampEv);
+        AssertEqual(true, rec.FixedFanOverrideOwned, "Unverified fan write must still claim ownership");
+        AssertEqual(false, rec.FixedFanVerified, "Unverified fan write must record FixedFanVerified=false");
+        AssertEqual(true, rec.GpuLockApplied, "Unverified GPU lock must still claim ownership");
+        AssertEqual(false, rec.GpuLockVerified, "Unverified GPU lock must record GpuLockVerified=false");
+        AssertEqual(1, adapter.SetFixedFanDuties.Count);
+        AssertEqual(1, adapter.LockedGpu.Count);
+
+        // Reconcile 1s later MUST NOT spam retries
+        rec.Reconcile(desired, ecNormal, true, settings.BasePlanName, true, false, t0.AddSeconds(1), clampEv);
+        AssertEqual(1, adapter.SetFixedFanDuties.Count, "Retry cooldown must prevent SetFixedFans spam");
+        AssertEqual(1, adapter.LockedGpu.Count, "Retry cooldown must prevent LockGpuClocks spam");
+    }
+
+    private static void HwinfoAndCsv_LogsGpuMemoryJunctionWithoutTriggeringThermalGuardCutoff()
+    {
+        var readings = new List<HwinfoRawReading>
+        {
+            new(1, "GPU Hot Spot Temperature", "°C", 85.8, "dGPU [#1]: NVIDIA GeForce RTX 4070 Laptop"),
+            new(1, "GPU Memory Junction Temperature", "°C", 86.0, "dGPU [#1]: NVIDIA GeForce RTX 4070 Laptop")
+        };
+
+        HwinfoTelemetry hw = HwinfoSharedMemoryReader.MatchReadings(readings);
+        AssertEqual(true, hw.IsAvailable);
+        AssertEqual(85.8, hw.GpuHotspotTempC);
+        AssertEqual(86.0, hw.GpuMemoryJunctionTempC);
+
+        // CSV logger writes hwinfo_gpu_mem_junc_c column and value
+        string tmpCsv = Path.Combine(Path.GetTempPath(), $"aorus-memjunc-{Guid.NewGuid():N}.csv");
+        try
+        {
+            using (var logger = new CsvTelemetryLogger())
+            {
+                logger.Start(tmpCsv);
+                logger.Write(new TelemetrySnapshot
+                {
+                    TimestampUtc = DateTime.UtcNow,
+                    TimestampLocal = DateTime.Now,
+                    Ec = new EcTelemetry { IsAvailable = true, CpuTempC = 65, GpuTempC = 60 },
+                    Gpu = new GpuTelemetry { IsAvailable = true, TempC = 60, PowerWatts = 80.0 },
+                    Hwinfo = hw
+                });
+            }
+
+            string[] lines = File.ReadAllLines(tmpCsv);
+            AssertTrue(lines.Length >= 2, "Expected header and 1 data row");
+            string[] headers = lines[0].Split(',');
+            string[] values = lines[1].Split(',');
+            int idx = Array.IndexOf(headers, "hwinfo_gpu_mem_junc_c");
+            AssertTrue(idx >= 0, "CSV header must contain hwinfo_gpu_mem_junc_c");
+            AssertEqual("86.0", values[idx], "CSV row must log GpuMemoryJunctionTempC as 86.0");
+        }
+        finally
+        {
+            if (File.Exists(tmpCsv)) File.Delete(tmpCsv);
+        }
+
+        // ThermalGuard cutoff logic MUST NOT trigger on GPU Memory Junction temp alone
+        var guard = new ThermalGuard { CpuCutoffC = 88, GpuCutoffC = 85, GpuHotspotCutoffC = 98, ConsecutiveSamplesRequired = 1 };
+        var ecSafe = new EcTelemetry { IsAvailable = true, CpuTempC = 65, GpuTempC = 70 };
+        var gpuSafe = new GpuTelemetry { IsAvailable = true, TempC = 68 };
+        var hwHotMem = new HwinfoTelemetry { IsAvailable = true, CpuPackageTempC = 65, GpuHotspotTempC = 80.0, GpuMemoryJunctionTempC = 105.0 };
+        var (state, msg) = guard.Evaluate(ecSafe, gpuSafe, hwHotMem);
+        AssertEqual(GuardState.Ok, state, $"MemJunc must not trigger ThermalGuard cutoff (got {state}: {msg})");
+    }
+
     private static string? FindRepoFile(string relativePath)
     {
         DirectoryInfo? dir = new(AppContext.BaseDirectory);
@@ -4931,5 +4760,494 @@ internal static class Program
                 OnAcPower = true
             }
         });
+    }
+
+    private static void ProfileSafetyMatrixMapper_MatchesProfileSafetyFloorAndDynamicTrackerForEveryCell()
+    {
+        int[] testDuties = [60, 120, 160, 229];
+        var t0 = new DateTime(2026, 12, 22, 10, 0, 0, DateTimeKind.Utc);
+
+        foreach (bool dynamicActive in new[] { false, true })
+        {
+            var tracker = new DynamicThermalFloorTracker();
+            if (dynamicActive)
+            {
+                var hotEc = new EcTelemetry { IsAvailable = true, CpuTempC = 82, GpuTempC = 76 };
+                var hotGpu = new GpuTelemetry { IsAvailable = true, TempC = 76 };
+                for (int s = 0; s <= 6; s++)
+                    _ = tracker.Evaluate(t0.AddSeconds(s), hotEc, hotGpu, null, PowerProfileId.Cool, FanProfileMode.Quiet, 100);
+                AssertTrue(tracker.IsActive, "DynamicThermalFloorTracker should be active after 6 s sustained heat");
+            }
+
+            foreach (int duty in testDuties)
+            {
+                ProfileSafetyMatrixSnapshot matrix = ProfileSafetyMatrixMapper.Build(
+                    tracker, duty, PowerProfileId.Cool, FanProfileMode.Fixed);
+                AssertEqual(20, matrix.Cells.Count, "Matrix must contain 4x5 = 20 cells");
+                AssertEqual(dynamicActive, matrix.DynamicFloorActive, "DynamicFloorActive mismatch");
+
+                foreach (ProfileSafetyMatrixCell cell in matrix.Cells)
+                {
+                    FanSafetyResolution expected = tracker.ResolveWithCurrentState(cell.PowerProfile, cell.FanMode, duty);
+                    AssertEqual(expected.EffectiveMode, cell.EffectiveMode, $"{cell.PowerProfile}x{cell.FanMode}@{duty} EffectiveMode");
+                    AssertEqual(expected.EffectiveFixedDuty, cell.EffectiveDuty, $"{cell.PowerProfile}x{cell.FanMode}@{duty} EffectiveDuty");
+                    AssertEqual(expected.StaticFloorApplied, cell.IsStaticFloorApplied, $"{cell.PowerProfile}x{cell.FanMode}@{duty} StaticFloorApplied");
+                    AssertEqual(expected.DynamicFloorApplied, cell.IsDynamicFloorApplied, $"{cell.PowerProfile}x{cell.FanMode}@{duty} DynamicFloorApplied");
+
+                    bool expectedBlocked = cell.FanMode == FanProfileMode.Quiet && !ProfileSafetyFloor.GetRule(cell.PowerProfile).AllowQuiet;
+                    AssertEqual(expectedBlocked, cell.IsBlocked, $"{cell.PowerProfile}x{cell.FanMode}@{duty} IsBlocked");
+                }
+            }
+        }
+    }
+
+    private static void ProfileReadbackVerifier_FlagsFanGpuDynBoostAndCpuCapMismatches()
+    {
+        var adapter = new FakeReconcilerAdapter();
+        using var reconciler = new HardwareReconciler(adapter, UniqueTestMutex());
+        var settings = (AppSettingsV2.CreateDefault() with
+        {
+            SelectedPowerProfile = PowerProfileId.Performance,
+            SelectedFanProfile = FanProfileMode.Fixed,
+            FixedFanDuty = 180,
+            PerformanceDisableDynamicBoost = true
+        }).Sanitize();
+
+        var desired = HardwareDesiredStateResolver.Resolve(
+            settings, onAc: true,
+            ProfileSafetyFloor.ResolveStatic(settings.SelectedPowerProfile, settings.SelectedFanProfile, settings.FixedFanDuty),
+            null, governorActionsArmed: false, managePowerPlan: true, externalTurboPreExisting: false);
+
+        var matchingSnap = new TelemetrySnapshot
+        {
+            Ec = new EcTelemetry { IsAvailable = true, FixedFanStatus = 1, FixedFanSpeed = 180, AutoFanStatus = 0, StepFanStatus = 0, NvThermalTarget = 0, DynamicBoostStatus = 1 },
+            Gpu = new GpuTelemetry { IsAvailable = true },
+            Power = new PowerPlanTelemetry { OnAcPower = true, EcoreMaxFreqMHz = 2800, PcoreMaxFreqMHz = 3600 }
+        };
+
+        ProfileReadbackReport okReport = ProfileReadbackVerifier.Verify(settings, desired, matchingSnap, reconciler, managingPlan: true);
+        AssertTrue(!okReport.HasAnyMismatch, "Matching EC/DynBoost(inverted=1)/CPU read-back must not flag mismatch");
+
+        // Now mismatch fan duty, inverted DynBoost getter (0 instead of 1), and CPU cap
+        var mismatchSnap = new TelemetrySnapshot
+        {
+            Ec = new EcTelemetry { IsAvailable = true, FixedFanStatus = 0, FixedFanSpeed = 0, AutoFanStatus = 0, StepFanStatus = 0, NvThermalTarget = 0, DynamicBoostStatus = 0 },
+            Gpu = new GpuTelemetry { IsAvailable = true },
+            Power = new PowerPlanTelemetry { OnAcPower = true, EcoreMaxFreqMHz = 2000, PcoreMaxFreqMHz = 2400 }
+        };
+
+        ProfileReadbackReport badReport = ProfileReadbackVerifier.Verify(settings, desired, mismatchSnap, reconciler, managingPlan: true);
+        AssertTrue(badReport.HasAnyMismatch, "Mismatched read-back must flag HasAnyMismatch");
+        AssertTrue(!badReport.Items[0].IsMatch, "Fan mismatch must be flagged");
+        AssertTrue(!badReport.Items[2].IsMatch, "Inverted DynamicBoost getter mismatch must be flagged");
+        AssertTrue(!badReport.Items[3].IsMatch, "CPU cap mismatch must be flagged");
+    }
+
+    private static void AppCoordinator_ReleaseAllOverridesRestoresBaselineAndResetsSessionProfile()
+    {
+        var adapter = new FakeReconcilerAdapter();
+        var wdCtrl = new FakeWatchdogController();
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"aorus-relall-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            var wd = new WatchdogSupervisor(wdCtrl, Path.Combine(tmpDir, "wd.json"), Path.Combine(tmpDir, "wd.hb"), "fake.exe", 1, DateTime.UtcNow);
+            using var reconciler = new HardwareReconciler(adapter, UniqueTestMutex());
+            var init = (AppSettingsV2.CreateDefault() with
+            {
+                SelectedPowerProfile = PowerProfileId.Balanced,
+                SelectedFanProfile = FanProfileMode.Fixed,
+                FixedFanDuty = 180
+            }).Sanitize();
+            using var coord = new AppCoordinator(init, reconciler, wd);
+
+            var t0 = new DateTime(2026, 12, 22, 10, 0, 0, DateTimeKind.Utc);
+            var ecNorm = new EcTelemetry { IsAvailable = true, CpuTempC = 50, GpuTempC = 45, FixedFanStatus = 0, AutoFanStatus = 0, StepFanStatus = 0, NvThermalTarget = 0, DynamicBoostStatus = 0 };
+            var gpuNorm = new GpuTelemetry { IsAvailable = true, TempC = 45, PowerWatts = 15 };
+            _ = coord.Tick(t0, ecNorm, gpuNorm, null, ecNorm, gpuNorm, null, onAc: true, gccRunning: false, doResumeResync: false);
+            AssertTrue(coord.Reconciler.FixedFanOverrideOwned, "Fixed fan override should be owned");
+            AssertTrue(coord.Reconciler.GpuLockApplied, "Balanced GPU lock should be applied");
+            AssertTrue(wd.IsRunning, "Watchdog should be live during active profile overrides");
+
+            _ = coord.ReleaseAllOverrides(onAc: true, skipPlanReclaim: false, t0.AddSeconds(2));
+            AssertEqual(PowerProfileId.Performance, coord.Settings.SelectedPowerProfile, "Session profile reset to Performance");
+            AssertEqual(FanProfileMode.Normal, coord.Settings.SelectedFanProfile, "Session fan reset to Normal");
+            AssertTrue(!coord.Settings.PerformanceDisableDynamicBoost, "DynBoost toggle reset to false");
+            AssertTrue(!coord.Reconciler.HasAnyOwnedOverride, "All owned overrides must be released");
+            AssertTrue(!wd.IsRunning, "Watchdog should stop cleanly after releasing all overrides");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, true); } catch { /* ignore */ }
+        }
+    }
+
+    private static void GovernorThresholdValidator_ValidatesSetAtomicallyAndRejectsInvalidOrdering()
+    {
+        var okDef = GovernorThresholdValidator.TryValidateSet("80", "87", "95", "75", "80", "85");
+        AssertTrue(okDef.IsValid, "Default ordered thresholds should be valid");
+        AssertEqual(80, okDef.CpuStepDownC);
+        AssertEqual(87, okDef.CpuWarnC);
+        AssertEqual(95, okDef.CpuClampC);
+
+        // Lowered Run B values (edit in any order -> validated together)
+        var okRunB = GovernorThresholdValidator.TryValidateSet("70", "75", "80", "64", "68", "72");
+        AssertTrue(okRunB.IsValid, "Lowered Run B thresholds should be valid");
+
+        // Reject StepDown >= Warn
+        var badCpuOrder = GovernorThresholdValidator.TryValidateSet("87", "87", "95", "75", "80", "85");
+        AssertTrue(!badCpuOrder.IsValid && !string.IsNullOrWhiteSpace(badCpuOrder.ErrorMessage), "CPU StepDown==Warn must fail");
+
+        // Reject Warn >= Clamp
+        var badGpuOrder = GovernorThresholdValidator.TryValidateSet("80", "87", "95", "75", "86", "85");
+        AssertTrue(!badGpuOrder.IsValid && !string.IsNullOrWhiteSpace(badGpuOrder.ErrorMessage), "GPU Warn>Clamp must fail");
+
+        // Reject non-numeric & out-of-range
+        AssertTrue(!GovernorThresholdValidator.TryValidateSet("abc", "87", "95", "75", "80", "85").IsValid, "Non-numeric must fail");
+        AssertTrue(!GovernorThresholdValidator.TryValidateSet("40", "87", "95", "75", "80", "85").IsValid, "Out-of-range CPU must fail");
+        AssertTrue(!GovernorThresholdValidator.TryValidateSet("80", "87", "95", "75", "80", "99").IsValid, "Out-of-range GPU must fail");
+    }
+
+    private static void TestSessionGuardController_OverridesNonPersistedAndRestoresBaselineOnExit()
+    {
+        var settings = AppSettingsV2.CreateDefault();
+        var guard = new ThermalGuard
+        {
+            CpuWarnC = settings.ThermalGuard.CpuWarnC,
+            CpuCutoffC = settings.ThermalGuard.CpuCutoffC,
+            GpuWarnC = settings.ThermalGuard.GpuWarnC,
+            GpuCutoffC = settings.ThermalGuard.GpuCutoffC,
+            GpuHotspotCutoffC = settings.ThermalGuard.GpuHotspotCutoffC
+        };
+
+        var ctrl = new TestSessionGuardController();
+        AssertTrue(!ctrl.IsActive, "Test-Session Mode must start inactive");
+
+        ctrl.Activate(guard, settings.ThermalGuard, TestSessionAlarmPreset.Preset88_85_98);
+        AssertTrue(ctrl.IsActive, "Test-Session Mode should be active");
+        AssertEqual(88, guard.CpuCutoffC);
+        AssertEqual(85, guard.GpuCutoffC);
+        AssertEqual(98, guard.GpuHotspotCutoffC);
+        AssertEqual(92, settings.ThermalGuard.CpuCutoffC, "Persisted baseline CPU cutoff must remain unchanged");
+
+        ctrl.Activate(guard, settings.ThermalGuard, TestSessionAlarmPreset.Preset88_82_98);
+        AssertEqual(82, guard.GpuCutoffC);
+
+        ctrl.Deactivate(guard);
+        AssertTrue(!ctrl.IsActive, "Test-Session Mode should expire on deactivate");
+        AssertEqual(88, guard.CpuWarnC);
+        AssertEqual(92, guard.CpuCutoffC);
+        AssertEqual(82, guard.GpuWarnC);
+        AssertEqual(85, guard.GpuCutoffC);
+        AssertEqual(98, guard.GpuHotspotCutoffC);
+    }
+
+    private static void LogHygieneService_ScansAndPlansAgeAndSizeCleanupExcludingActiveAndProtectedFiles()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), $"aorus-hygiene-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string oldCsv = Path.Combine(dir, "telemetry-old.csv");
+            string activeCsv = Path.Combine(dir, "telemetry-active.csv");
+            string oldGov = Path.Combine(dir, "governor-old.log");
+            string wdState = Path.Combine(dir, "watchdog-state-app-999-abc.json");
+            string marker = Path.Combine(dir, "gpu-clock-lock.marker");
+            string ack = Path.Combine(dir, "last-ack-kp41.txt");
+
+            File.WriteAllBytes(oldCsv, new byte[2 * 1024 * 1024]);
+            File.WriteAllBytes(activeCsv, new byte[2 * 1024 * 1024]);
+            File.WriteAllBytes(oldGov, new byte[1 * 1024 * 1024]);
+            File.WriteAllText(wdState, "{}");
+            File.WriteAllText(marker, "{}");
+            File.WriteAllText(ack, "1");
+
+            File.SetLastWriteTime(oldCsv, DateTime.Now.AddDays(-30));
+            File.SetLastWriteTime(oldGov, DateTime.Now.AddDays(-20));
+            File.SetLastWriteTime(activeCsv, DateTime.Now.AddDays(-40));
+            File.SetLastWriteTime(wdState, DateTime.Now.AddDays(-60));
+            File.SetLastWriteTime(marker, DateTime.Now.AddDays(-60));
+
+            var activeSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { activeCsv };
+
+            LogFolderStats stats = LogHygieneService.ScanFolder(dir);
+            AssertEqual(6, stats.TotalFileCount, "Total files scanned");
+            AssertEqual(2, stats.TelemetryCsvCount, "Telemetry CSV count");
+            AssertEqual(1, stats.GovLogCount, "Gov log count");
+            AssertEqual(1, stats.WatchdogArtifactCount, "Watchdog artifact count");
+
+            LogCleanupPlan agePlan = LogHygieneService.PlanCleanupByAge(dir, keepDays: 14, activeSet);
+            AssertEqual(2, agePlan.Candidates.Count, "Only oldCsv and oldGov are eligible");
+            AssertTrue(agePlan.Candidates.All(c => !c.FileName.Contains("active") && !c.FileName.Contains("watchdog") && !c.FileName.Contains("marker")),
+                "Active/protected files must NEVER be cleanup candidates");
+
+            LogCleanupPlan sizePlan = LogHygieneService.PlanCleanupByMaxSizeMb(dir, maxTotalMb: 3.5, activeSet);
+            AssertEqual(1, sizePlan.Candidates.Count, "Oldest eligible file frees enough to hit cap");
+            AssertEqual("telemetry-old.csv", sizePlan.Candidates[0].FileName);
+
+            AssertEqual(LogDeleteMode.RecycleBin, sizePlan.DeleteMode, "Default cleanup mode must be RecycleBin");
+            LogCleanupResult res = LogHygieneService.ExecuteCleanup(sizePlan, useRecycleBin: false);
+            AssertEqual(1, res.DeletedCount);
+            AssertEqual(0, res.FailedCount);
+            AssertTrue(!File.Exists(oldCsv), "Old eligible file should be deleted");
+            AssertTrue(File.Exists(activeCsv) && File.Exists(wdState) && File.Exists(marker) && File.Exists(ack),
+                "Active and protected files must remain untouched");
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { /* ignore */ }
+        }
+    }
+
+    private static void CrashRecoveryInspector_InspectForensicsReportsStaleWatchdogsLastRowsAndNonAdminLimitations()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), $"aorus-forensics-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string csvPath = Path.Combine(dir, "telemetry-20261222-010000.csv");
+            using (var logger = new CsvTelemetryLogger())
+            {
+                logger.Start(csvPath);
+                WriteSyntheticRow(logger, DateTime.Now.AddSeconds(-5), 74, 68, 0.0, "Warning", "WouldRampFans");
+                WriteSyntheticRow(logger, DateTime.Now.AddSeconds(-4), 78, 72, 0.0, "Clamp", "WouldClampPower");
+                logger.Stop();
+            }
+
+            string wdPath = Path.Combine(dir, "watchdog-state-app-999999-test.json");
+            WatchdogProtocol.SaveState(wdPath, new WatchdogState
+            {
+                ParentPid = 999999,
+                ParentStartTimeUtc = DateTime.UtcNow.AddMinutes(-10),
+                CreatedUtc = DateTime.UtcNow.AddMinutes(-10),
+                CleanExit = false,
+                RecoveryCompleted = false,
+                FixedFanOverrideOwned = true
+            });
+
+            ForensicsSnapshot snap = CrashRecoveryInspector.InspectForensics(dir, Environment.ProcessId, isAdmin: false, tailRows: 3);
+            AssertTrue(snap.UncleanShutdownDetected, "Stale watchdog should flag unclean shutdown/forensics");
+            AssertEqual(1, snap.StaleWatchdogCount, "Should find 1 stale watchdog file");
+            AssertTrue(snap.LastRowSummaries.Count >= 2, "Should return last CSV row summaries");
+            AssertTrue(snap.NonAdminLimitations.Count >= 3, "Non-admin limitations must be explicitly stated");
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { /* ignore */ }
+        }
+    }
+
+    private static void SessionAnalyzer_BackgroundLargeCsvFullCutoffScanDoesNotBlockCaller()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), $"aorus-bigcsv-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string csvPath = Path.Combine(dir, "telemetry-large.csv");
+            DateTime t0 = DateTime.Now.AddSeconds(-10000);
+            var sb = new System.Text.StringBuilder(1024 * 1024);
+            sb.AppendLine("timestamp_local,cpu_temp_c,gpu_temp_ec_c,gpu_temp_nvml_c,gpu_power_w,fan1_rpm,fan2_rpm,on_ac,guard_state,guard_message,gov_state,gov_action");
+            for (int i = 0; i < 10000; i++)
+            {
+                string gs = i == 7543 ? "Cutoff" : "Ok";
+                string gm = i == 7543 ? "CUTOFF: GPU 86C >= 85C" : "OK";
+                sb.AppendLine($"{t0.AddSeconds(i):yyyy-MM-dd HH:mm:ss},68,62,61,72.5,5100,4800,1,{gs},{gm},Normal,None");
+            }
+            File.WriteAllText(csvPath, sb.ToString());
+
+            FullCsvGuardCutoffScanResult scan = Task.Run(() => SessionAnalyzer.ScanLiveCsvForGuardCutoffs(csvPath)).GetAwaiter().GetResult();
+            AssertEqual(10000, scan.TotalRows, "All 10,000 rows must be scanned");
+            AssertEqual(1, scan.CutoffRowCount, "Hidden cutoff row at 7543 must be found");
+            AssertTrue(scan.HasCutoff, "HasCutoff must be true");
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { /* ignore */ }
+        }
+    }
+
+    private static void SessionAnalyzer_Streaming30000RowCsvMatchesExactCountsWithBoundedMemory()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), $"aorus-stream30k-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string csvPath = Path.Combine(dir, "telemetry-30k.csv");
+            DateTime t0 = DateTime.Now.AddSeconds(-30000);
+            using (var sw = new StreamWriter(csvPath, false, new System.Text.UTF8Encoding(false)))
+            {
+                sw.WriteLine("timestamp_local,cpu_temp_c,gpu_temp_ec_c,gpu_temp_nvml_c,gpu_power_w,fan1_rpm,fan2_rpm,on_ac,guard_state,guard_message,gov_state,gov_action,event_mark");
+                for (int i = 0; i < 30000; i++)
+                {
+                    bool isCut = i is 12345 or 27890;
+                    string gs = isCut ? "Cutoff" : "Ok";
+                    string gm = isCut ? $"CUTOFF: GPU 86C >= 85C (#{i})" : "OK";
+                    string mark = i is 100 or 15000 or 29900 ? $"MARK_{i}" : "";
+                    int cpu = 62 + (i % 15);
+                    int gpu = 58 + (i % 12);
+                    sw.WriteLine($"{t0.AddSeconds(i):yyyy-MM-dd HH:mm:ss},{cpu},{gpu},{gpu - 1},74.5,5100,4800,1,{gs},{gm},Normal,None,{mark}");
+                }
+            }
+
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            long beforeBytes = GC.GetTotalMemory(true);
+
+            SessionSummaryReport rep = SessionAnalyzer.AnalyzeCsv(csvPath, replayGovernor: false);
+            FullCsvGuardCutoffScanResult scan = SessionAnalyzer.ScanLiveCsvForGuardCutoffs(csvPath);
+
+            long afterBytes = GC.GetTotalMemory(false);
+            double deltaMb = (afterBytes - beforeBytes) / (1024.0 * 1024.0);
+
+            AssertEqual(30000, rep.RowCount, "All 30,000 rows must be analyzed");
+            AssertEqual(2, rep.RecordedGuardCutoffRowCount, "Both cutoff rows must be detected in single pass");
+            AssertEqual(3, rep.Marks.Count, "All 3 marks must be captured");
+            AssertEqual(30000, scan.TotalRows, "Streaming cutoff scan must match 30,000 rows");
+            AssertEqual(2, scan.CutoffRowCount, "Streaming cutoff scan must find 2 cutoffs");
+            AssertTrue(deltaMb < 40.0, $"Streaming managed memory delta should be bounded (< 40 MB), got {deltaMb:F2} MB");
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { /* ignore */ }
+        }
+    }
+
+    private static void AppCoordinator_ManagedPlanLifecycleRoutesExclusivelyThroughReconcilerAdapter()
+    {
+        var adapter = new FakeReconcilerAdapter();
+        var wdCtrl = new FakeWatchdogController();
+        string tmp = Path.Combine(Path.GetTempPath(), $"aorus-inc6-plan-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            string statePath = Path.Combine(tmp, "wd-state.json");
+            string hbPath = Path.Combine(tmp, "wd-hb.txt");
+            using var rec = new HardwareReconciler(adapter, mutexName: null);
+            var wd = new WatchdogSupervisor(wdCtrl, statePath, hbPath, "mock-wd.exe", 1234, DateTime.UtcNow);
+            using var coord = new AppCoordinator(AppSettingsV2.CreateDefault(), rec, wd, statePath);
+
+            DateTime now = DateTime.UtcNow;
+            PlanEnsureResult en = coord.EnableManagedPlan("Gaming (3.6GHz Cap)", onAc: true, now, out _);
+            AssertTrue(en.Success, "EnableManagedPlan must succeed");
+            AssertTrue(coord.ManagePowerPlan, "ManagePowerPlan flag must be true");
+            AssertEqual(adapter.ManagedGuid, adapter.ActivePlanGuid, "Managed plan should be active");
+            AssertTrue(coord.Watchdog.IsRunning, "Watchdog must be running while managing plan");
+
+            _ = coord.ApplyRuntimeProfileCaps(new CpuFreqCapProfile(2600, 3200), new CpuFreqCapProfile(2000, 2400), onAc: true, now);
+            AssertTrue(adapter.RestoredBothCaps.Count >= 2, "ApplyRuntimeProfileCaps must route AC+DC write through reconciler");
+
+            PlanEnsureResult rc = coord.RecloneManagedPlan("Gaming (3.6GHz Cap)", onAc: true, now, out _);
+            AssertTrue(rc.Success, "RecloneManagedPlan must succeed");
+            AssertEqual(1, adapter.ReclonePlanCount, "Reclone must route through reconciler adapter");
+
+            bool dis = coord.DisableManagedPlan(onAc: true, now, out _);
+            AssertTrue(dis, "DisableManagedPlan must succeed");
+            AssertTrue(!coord.ManagePowerPlan, "ManagePowerPlan must be false after disable");
+            AssertEqual(1, adapter.RestorePlanCount, "RestoreOriginalPlan must route through reconciler adapter");
+            AssertEqual(adapter.OriginalGuid, adapter.ActivePlanGuid, "Original plan must be active again");
+            AssertTrue(!coord.Watchdog.IsRunning, "Watchdog should stop cleanly when no overrides remain");
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, true); } catch { /* ignore */ }
+        }
+    }
+
+    private static void AppCoordinator_BatteryChargeLimitRoutesThroughReconcilerWithReadbackAndNoWatchdog()
+    {
+        var adapter = new FakeReconcilerAdapter();
+        var wdCtrl = new FakeWatchdogController();
+        string tmp = Path.Combine(Path.GetTempPath(), $"aorus-inc6-chg-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            string statePath = Path.Combine(tmp, "wd-state.json");
+            string hbPath = Path.Combine(tmp, "wd-hb.txt");
+            using var rec = new HardwareReconciler(adapter, mutexName: null);
+            var wd = new WatchdogSupervisor(wdCtrl, statePath, hbPath, "mock-wd.exe", 1234, DateTime.UtcNow);
+            using var coord = new AppCoordinator(AppSettingsV2.CreateDefault(), rec, wd, statePath);
+
+            ChargeWriteResult r60 = coord.SetBatteryChargeLimit(60);
+            AssertTrue(r60.Success && r60.Verified, "60% charge limit should verify read-back");
+            AssertEqual(60, r60.ActualStop);
+            AssertTrue(!coord.Watchdog.IsRunning, "Persistent EC charge limit must NOT start watchdog");
+            AssertTrue(!coord.Reconciler.HasAnyOwnedOverride, "Charge limit must NOT claim transient watchdog override");
+
+            ChargeWriteResult rFull = coord.SetBatteryChargeLimit(null);
+            AssertTrue(rFull.Success && rFull.Verified, "Full capacity (Policy=0) should verify read-back");
+            AssertEqual(GigabyteWmiWriter.ChargePolicyFull, rFull.RequestedPolicy);
+            AssertEqual(2, adapter.ChargeLimitCalls.Count);
+
+            adapter.SimulateChargeMismatch = true;
+            ChargeWriteResult rMismatch = coord.SetBatteryChargeLimit(60);
+            AssertTrue(rMismatch.Success && !rMismatch.Verified, "Mismatch read-back must report Verified=false");
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, true); } catch { /* ignore */ }
+        }
+    }
+
+    private static void PowerBattery_ChargeReadbackMismatchDetectedWhenActualDiffersFromRequested()
+    {
+        AssertTrue(GigabyteWmiWriter.VerifyChargeReadback(4, 60, 4, 60), "Exact custom stop match");
+        AssertTrue(GigabyteWmiWriter.VerifyChargeReadback(0, 100, 0, 100), "Exact full capacity match");
+        AssertTrue(!GigabyteWmiWriter.VerifyChargeReadback(4, 60, 4, 80), "Stop % mismatch must fail verification");
+        AssertTrue(!GigabyteWmiWriter.VerifyChargeReadback(4, 60, 0, 60), "Policy mismatch must fail verification");
+        AssertTrue(!GigabyteWmiWriter.VerifyChargeReadback(0, 100, 4, 80), "Full vs custom mismatch must fail verification");
+        AssertTrue(!GigabyteWmiWriter.VerifyChargeReadback(4, 60, null, 60), "Missing policy read-back must fail verification");
+    }
+
+    private static void HardwareReconciler_ClampHardSyncsNormalCapsNotClampedCapsToWatchdog()
+    {
+        var adapter = new FakeReconcilerAdapter();
+        using var rec = new HardwareReconciler(adapter, mutexName: null);
+        var settings = AppSettingsV2.CreateDefault();
+        var ec = new EcTelemetry { IsAvailable = true, CpuTempC = 96, GpuTempC = 86, FixedFanStatus = 0, AutoFanStatus = 0, StepFanStatus = 0, NvThermalTarget = 0, DynamicBoostStatus = 0 };
+        var fanSafety = ProfileSafetyFloor.ResolveStatic(PowerProfileId.Performance, FanProfileMode.Normal, 180);
+        var govEval = new GovernorEvaluation { State = GovernorState.Clamp, ClampTier = GovernorClampTier.Hard, ActionSummary = "Clamp(Hard)" };
+        var desired = HardwareDesiredStateResolver.Resolve(settings, true, fanSafety, govEval, true, true, false, null);
+
+        rec.CaptureBaselinesIfNeeded(ec);
+        _ = rec.Reconcile(desired, ec, onAc: true, settings.BasePlanName, autoReclaimExternalPlan: true, gccRunning: false, DateTime.UtcNow, govEval);
+
+        AssertTrue(adapter.WatchdogSyncs.Count > 0, "Expected at least one watchdog sync during Clamp(Hard)");
+        foreach (WatchdogOwnershipSnapshot snap in adapter.WatchdogSyncs)
+        {
+            if (snap.NormalAcCaps != null)
+            {
+                AssertEqual(2800, snap.NormalAcCaps.ProcFreqMaxMHz, "NormalAcCaps E-core must NEVER be overwritten with clamped 2000");
+                AssertEqual(3600, snap.NormalAcCaps.ProcFreqMax1MHz, "NormalAcCaps P-core must NEVER be overwritten with clamped 2400");
+            }
+            if (snap.NormalDcCaps != null)
+            {
+                AssertEqual(2200, snap.NormalDcCaps.ProcFreqMaxMHz, "NormalDcCaps E-core must remain unclamped 2200");
+                AssertEqual(2800, snap.NormalDcCaps.ProcFreqMax1MHz, "NormalDcCaps P-core must remain unclamped 2800");
+            }
+        }
+    }
+
+    private static void WatchdogProtocol_ResolveHeartbeatFileNameReplacesJsonWithTxt()
+    {
+        AssertEqual("watchdog-hb-app-1234-abc.txt", WatchdogProtocol.ResolveHeartbeatFileName("watchdog-state-app-1234-abc.json"));
+        AssertEqual("watchdog-hb-1234-abc.txt", WatchdogProtocol.ResolveHeartbeatFileName("watchdog-state-1234-abc.json"));
+        AssertEqual("watchdog-hb-app-1234.txt", WatchdogProtocol.ResolveHeartbeatFileName("watchdog-state-app-1234.txt"));
+    }
+
+    private static void CrashRecoveryInspector_InspectForensicsSeedsOldKp41OnFirstRun()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), $"aorus-kp41-seed-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            ForensicsSnapshot snap = CrashRecoveryInspector.InspectForensics(dir, Environment.ProcessId, isAdmin: false, tailRows: 3);
+            AssertTrue(snap.StaleWatchdogCount == 0, "Fresh temp dir has zero stale watchdog files");
+            AssertTrue(snap.NonAdminLimitations.Count >= 3, "Non-admin limitations must be populated");
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { /* ignore */ }
+        }
     }
 }

@@ -191,6 +191,15 @@ public sealed class WatchdogSupervisor
         WatchdogProtocol.SaveState(_statePath, CurrentState);
     }
 
+    public void ClearPausedAutoPowerPlanPath()
+    {
+        if (!_active)
+            return;
+
+        CurrentState = CurrentState with { PausedAutoPowerPlanPath = null };
+        WatchdogProtocol.SaveState(_statePath, CurrentState);
+    }
+
     public void RecordLoopCompleted(DateTime utcNow)
     {
         Interlocked.Exchange(ref _lastLoopCompletedUtcTicks, utcNow.Ticks);

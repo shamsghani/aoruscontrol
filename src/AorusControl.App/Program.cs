@@ -22,20 +22,34 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
-        if (TryHandleTestHarnessArgs(args, out bool testHarnessEnabled, out string? testControlPath, out int rejectionExitCode))
+        string[] filteredArgs = args.Where(a =>
+            !a.Equals("--ui-swiss", StringComparison.OrdinalIgnoreCase)).ToArray();
+
+        if (TryHandleTestHarnessArgs(filteredArgs, out bool testHarnessEnabled, out string? testControlPath, out int rejectionExitCode))
         {
             if (rejectionExitCode != 0)
                 return rejectionExitCode;
 
             var testApp = new App();
             testApp.InitializeComponent();
-            var testMainWindow = new MainWindow(testHarnessEnabled: testHarnessEnabled, testControlPath: testControlPath);
-            testApp.MainWindow = testMainWindow;
-            testMainWindow.Show();
+            var testWindow = new SwissBlueprintWindow(testHarnessEnabled: testHarnessEnabled, testControlPath: testControlPath);
+            testApp.MainWindow = testWindow;
+            testWindow.Show();
             return testApp.Run();
         }
 
-        if (args.Length > 0)
+        if (filteredArgs.Length == 2 && filteredArgs[0].Equals("--ui-swiss-preview", StringComparison.OrdinalIgnoreCase))
+        {
+            var previewPayload = Services.SwissBlueprintPreview.Build(filteredArgs[1]);
+            var previewApp = new App();
+            previewApp.InitializeComponent();
+            var previewWindow = new SwissBlueprintWindow(previewPayload);
+            previewApp.MainWindow = previewWindow;
+            previewWindow.Show();
+            return previewApp.Run();
+        }
+
+        if (filteredArgs.Length > 0)
         {
             if (!Console.IsOutputRedirected)
             {
@@ -43,14 +57,14 @@ public static class Program
                     AllocConsole();
             }
 
-            return RunCli(args);
+            return RunCli(filteredArgs);
         }
 
         var app = new App();
         app.InitializeComponent();
-        var mainWindow = new MainWindow();
-        app.MainWindow = mainWindow;
-        mainWindow.Show();
+        var window = new SwissBlueprintWindow();
+        app.MainWindow = window;
+        window.Show();
         return app.Run();
     }
 
@@ -332,7 +346,7 @@ public static class Program
     {
         Console.WriteLine("AorusControl.App -- Read-Only Monitor & Logger (Phase 1)");
         Console.WriteLine("Usage:");
-        Console.WriteLine("  AorusControl.App.exe                 Launch WPF dashboard + system tray");
+        Console.WriteLine("  AorusControl.App.exe                 Launch Swiss Blueprint dashboard + system tray");
         Console.WriteLine("  AorusControl.App.exe --once          Print a single read-only snapshot and exit");
         Console.WriteLine("  AorusControl.App.exe --cli [opts]    Stream live telemetry in the console");
         Console.WriteLine("Options:");

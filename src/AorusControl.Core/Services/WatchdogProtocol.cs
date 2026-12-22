@@ -199,6 +199,23 @@ public static class WatchdogProtocol
         return stale;
     }
 
+    public static string ResolveHeartbeatFileName(string stateFileName)
+    {
+        if (string.IsNullOrWhiteSpace(stateFileName))
+            return string.Empty;
+
+        string hbName = stateFileName.StartsWith("watchdog-state-app-", StringComparison.OrdinalIgnoreCase)
+            ? "watchdog-hb-app-" + stateFileName["watchdog-state-app-".Length..]
+            : stateFileName.StartsWith("watchdog-state-", StringComparison.OrdinalIgnoreCase)
+                ? "watchdog-hb-" + stateFileName["watchdog-state-".Length..]
+                : stateFileName;
+
+        if (hbName.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+            hbName = hbName[..^".json".Length] + ".txt";
+
+        return hbName;
+    }
+
     public static void CleanupWatchdogFiles(string? statePath, string? heartbeatPath)
     {
         try { if (!string.IsNullOrWhiteSpace(statePath) && File.Exists(statePath)) File.Delete(statePath); } catch { /* best-effort */ }

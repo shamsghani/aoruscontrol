@@ -1,0 +1,382 @@
+<Window x:Class="AorusControl.App.SwissBlueprintWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:AorusControl.App"
+        xmlns:views="clr-namespace:AorusControl.App.Views"
+        Title="AORUS//GRID-36 — AorusControl Swiss Blueprint"
+        Width="1280" Height="800"
+        MinWidth="1040" MinHeight="680"
+        WindowStartupLocation="CenterScreen"
+        Background="#F3F5F8">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Theme/SwissBlueprint.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <BooleanToVisibilityConverter x:Key="BoolToVis" />
+            <local:InverseBoolToVisibilityConverter x:Key="InvBoolToVis" />
+        </ResourceDictionary>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="268" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- PERSISTENT LEFT NAVIGATION RAIL -->
+        <Border Grid.Column="0" Background="{StaticResource BpRailBrush}" BorderBrush="{StaticResource BpInkBrush}" BorderThickness="0,0,2,0">
+            <DockPanel LastChildFill="True">
+                <!-- Rail Footer -->
+                <Border DockPanel.Dock="Bottom" Background="{StaticResource BpRailHeaderBrush}" BorderBrush="{StaticResource BpRailBorderBrush}" BorderThickness="0,1,0,0" Padding="12">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Tray:" Style="{StaticResource BpMonoText}" Foreground="#94A3B8" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <ComboBox x:Name="TrayBehaviorCombo" Grid.Column="1" SelectedIndex="{Binding TrayBehaviorIndex, Mode=TwoWay}"
+                                      FontFamily="Cascadia Mono, Consolas" FontSize="11" Padding="6,3">
+                                <ComboBoxItem Content="Minimize to Tray" />
+                                <ComboBoxItem Content="Close to Tray" />
+                            </ComboBox>
+                        </Grid>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Button Grid.Column="0" Content="Relaunch Admin" Style="{StaticResource BpRailButton}" Command="{Binding RelaunchAdminCommand}"
+                                    Visibility="{Binding IsAdmin, Converter={StaticResource InvBoolToVis}}" />
+                            <Button Grid.Column="2" Content="Safe Exit" Style="{StaticResource BpDangerButton}" Command="{Binding SafeExitCommand}" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- Rail Main Content -->
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="12">
+                        <!-- Hardware Identity Card -->
+                        <Border Background="{StaticResource BpRailSurfaceBrush}" BorderBrush="#64748B" BorderThickness="1" Padding="10" Margin="0,0,0,12">
+                            <StackPanel>
+                                <DockPanel>
+                                    <Border DockPanel.Dock="Right" Padding="5,1">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="Background" Value="{StaticResource BpWarnBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsAdmin}" Value="True">
+                                                        <Setter Property="Background" Value="{StaticResource BpOkBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <TextBlock Text="{Binding AdminBadgeText}" Style="{StaticResource BpMonoText}" Foreground="#FFFFFF" FontSize="10" FontWeight="Bold" />
+                                    </Border>
+                                    <TextBlock Text="UNIT // AORUS 16X ASG" Style="{StaticResource BpMonoText}" Foreground="#7DD3FC" FontSize="11" FontWeight="Bold" VerticalAlignment="Center" />
+                                </DockPanel>
+                                <TextBlock Text="i7-14650HX · RTX 4070 · 230W AC" Style="{StaticResource BpMonoText}" Foreground="#CBD5E1" FontSize="10" Margin="0,4,0,8" />
+                                <Border BorderBrush="#334155" BorderThickness="0,1,0,0" Padding="0,8,0,0">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding ChargeStopBadgeText}" Style="{StaticResource BpMonoText}" Foreground="#CBD5E1" FontSize="10" VerticalAlignment="Center" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <Border Background="#0369A1" Padding="5,1" Margin="0,0,5,0">
+                                                <TextBlock Text="{Binding PowerSourceBadgeText}" Style="{StaticResource BpMonoText}" Foreground="#FFFFFF" FontSize="10" FontWeight="Bold" />
+                                            </Border>
+                                            <Border Background="#334155" Padding="5,1">
+                                                <TextBlock Text="{Binding DgpuBadgeText}" Style="{StaticResource BpMonoText}" Foreground="#6EE7B7" FontSize="10" FontWeight="Bold" />
+                                            </Border>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 5-Page Navigation -->
+                        <TextBlock Text="WORKSTATION MODULES" Style="{StaticResource BpMonoText}" Foreground="#94A3B8" FontSize="10" FontWeight="Bold" Margin="2,0,0,6" />
+
+                        <Button Style="{StaticResource BpNavRailButton}" Command="{Binding SelectPageCommand}" CommandParameter="Overview" Margin="0,0,0,3">
+                            <Button.Tag>
+                                <Binding Path="IsOverviewActive">
+                                    <Binding.Converter>
+                                        <local:ActiveTagConverter xmlns:local="clr-namespace:AorusControl.App" />
+                                    </Binding.Converter>
+                                </Binding>
+                            </Button.Tag>
+                            <DockPanel>
+                                <Border DockPanel.Dock="Right" Background="#DC2626" Padding="5,0" Visibility="{Binding NavAlertVisible, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="!" Style="{StaticResource BpMonoText}" Foreground="#FFFFFF" FontSize="10" FontWeight="Bold" />
+                                </Border>
+                                <TextBlock Text="01 // OVERVIEW &amp; TELEMETRY" Style="{StaticResource BpMonoText}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" FontSize="11" FontWeight="Bold" />
+                            </DockPanel>
+                        </Button>
+
+                        <Button Style="{StaticResource BpNavRailButton}" Command="{Binding SelectPageCommand}" CommandParameter="Profiles" Margin="0,0,0,3">
+                            <Button.Tag>
+                                <Binding Path="IsProfilesActive">
+                                    <Binding.Converter>
+                                        <local:ActiveTagConverter xmlns:local="clr-namespace:AorusControl.App" />
+                                    </Binding.Converter>
+                                </Binding>
+                            </Button.Tag>
+                            <DockPanel>
+                                <Border DockPanel.Dock="Right" Background="#334155" Padding="5,1">
+                                    <TextBlock Text="{Binding NavFloorBadgeText}" Style="{StaticResource BpMonoText}" Foreground="#E2E8F0" FontSize="9" FontWeight="Bold" />
+                                </Border>
+                                <TextBlock Text="02 // PROFILES &amp; CURVES" Style="{StaticResource BpMonoText}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" FontSize="11" FontWeight="Bold" />
+                            </DockPanel>
+                        </Button>
+
+                        <Button Style="{StaticResource BpNavRailButton}" Command="{Binding SelectPageCommand}" CommandParameter="ThermalSafety" Margin="0,0,0,3">
+                            <Button.Tag>
+                                <Binding Path="IsSafetyActive">
+                                    <Binding.Converter>
+                                        <local:ActiveTagConverter xmlns:local="clr-namespace:AorusControl.App" />
+                                    </Binding.Converter>
+                                </Binding>
+                            </Button.Tag>
+                            <DockPanel>
+                                <Border DockPanel.Dock="Right" Background="#047857" Padding="5,1">
+                                    <TextBlock Text="{Binding NavGovBadgeText}" Style="{StaticResource BpMonoText}" Foreground="#FFFFFF" FontSize="9" FontWeight="Bold" />
+                                </Border>
+                                <TextBlock Text="03 // THERMAL SAFETY" Style="{StaticResource BpMonoText}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" FontSize="11" FontWeight="Bold" />
+                            </DockPanel>
+                        </Button>
+
+                        <Button Style="{StaticResource BpNavRailButton}" Command="{Binding SelectPageCommand}" CommandParameter="TelemetryLogs" Margin="0,0,0,3">
+                            <Button.Tag>
+                                <Binding Path="IsLogsActive">
+                                    <Binding.Converter>
+                                        <local:ActiveTagConverter xmlns:local="clr-namespace:AorusControl.App" />
+                                    </Binding.Converter>
+                                </Binding>
+                            </Button.Tag>
+                            <DockPanel>
+                                <Border DockPanel.Dock="Right" Background="#0369A1" Padding="5,1">
+                                    <TextBlock Text="{Binding NavLogBadgeText}" Style="{StaticResource BpMonoText}" Foreground="#FFFFFF" FontSize="9" FontWeight="Bold" />
+                                </Border>
+                                <TextBlock Text="04 // TELEMETRY &amp; LOGS" Style="{StaticResource BpMonoText}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" FontSize="11" FontWeight="Bold" />
+                            </DockPanel>
+                        </Button>
+
+                        <Button Style="{StaticResource BpNavRailButton}" Command="{Binding SelectPageCommand}" CommandParameter="PowerBattery" Margin="0,0,0,12">
+                            <Button.Tag>
+                                <Binding Path="IsPowerActive">
+                                    <Binding.Converter>
+                                        <local:ActiveTagConverter xmlns:local="clr-namespace:AorusControl.App" />
+                                    </Binding.Converter>
+                                </Binding>
+                            </Button.Tag>
+                            <DockPanel>
+                                <Border DockPanel.Dock="Right" Background="#334155" Padding="5,1">
+                                    <TextBlock Text="{Binding NavBattBadgeText}" Style="{StaticResource BpMonoText}" Foreground="#7DD3FC" FontSize="9" FontWeight="Bold" />
+                                </Border>
+                                <TextBlock Text="05 // POWER &amp; BATTERY" Style="{StaticResource BpMonoText}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" FontSize="11" FontWeight="Bold" />
+                            </DockPanel>
+                        </Button>
+
+                        <!-- Persistent Trust Links Card -->
+                        <Border Background="{StaticResource BpRailHeaderBrush}" BorderBrush="{StaticResource BpRailBorderBrush}" BorderThickness="1" Padding="10">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,8">
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding WatchdogPulseText}" FontSize="10" FontWeight="Bold">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource BpMonoText}">
+                                                <Setter Property="Foreground" Value="#94A3B8" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding WatchdogLive}" Value="True">
+                                                        <Setter Property="Foreground" Value="#34D399" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <TextBlock Text="TRUST LINKS" Style="{StaticResource BpMonoText}" Foreground="#94A3B8" FontSize="10" FontWeight="Bold" />
+                                </DockPanel>
+
+                                <UniformGrid Columns="2" Margin="0,0,0,8">
+                                    <Border Background="#0F172A" BorderBrush="#334155" BorderThickness="1" Padding="6,4" Margin="0,0,3,3">
+                                        <DockPanel>
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding LinkEcText}" Style="{StaticResource BpMonoText}" Foreground="#34D399" FontSize="10" FontWeight="Bold" />
+                                            <TextBlock Text="EC WMI" Style="{StaticResource BpMonoText}" Foreground="#CBD5E1" FontSize="10" />
+                                        </DockPanel>
+                                    </Border>
+                                    <Border Background="#0F172A" BorderBrush="#334155" BorderThickness="1" Padding="6,4" Margin="3,0,0,3">
+                                        <DockPanel>
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding LinkNvmlText}" Style="{StaticResource BpMonoText}" Foreground="#7DD3FC" FontSize="10" FontWeight="Bold" />
+                                            <TextBlock Text="NVML" Style="{StaticResource BpMonoText}" Foreground="#CBD5E1" FontSize="10" />
+                                        </DockPanel>
+                                    </Border>
+                                    <Border Background="#0F172A" BorderBrush="#334155" BorderThickness="1" Padding="6,4" Margin="0,3,3,0">
+                                        <DockPanel>
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding LinkHwinfoText}" Style="{StaticResource BpMonoText}" Foreground="#34D399" FontSize="10" FontWeight="Bold" />
+                                            <TextBlock Text="HWiNFO" Style="{StaticResource BpMonoText}" Foreground="#CBD5E1" FontSize="10" />
+                                        </DockPanel>
+                                    </Border>
+                                    <Border Background="#0F172A" BorderBrush="#334155" BorderThickness="1" Padding="6,4" Margin="3,3,0,0">
+                                        <DockPanel>
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding LinkPlanText}" Style="{StaticResource BpMonoText}" Foreground="#34D399" FontSize="10" FontWeight="Bold" />
+                                            <TextBlock Text="PLAN" Style="{StaticResource BpMonoText}" Foreground="#CBD5E1" FontSize="10" />
+                                        </DockPanel>
+                                    </Border>
+                                </UniformGrid>
+
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                        <TextBlock Text="Poll:" Style="{StaticResource BpMonoText}" Foreground="#94A3B8" FontSize="10" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                        <ComboBox x:Name="PollIntervalCombo" SelectionChanged="PollIntervalCombo_SelectionChanged" SelectedIndex="0" FontFamily="Cascadia Mono, Consolas" FontSize="10" Width="48">
+                                            <ComboBoxItem Content="1s" Tag="1000" />
+                                            <ComboBoxItem Content="2s" Tag="2000" />
+                                            <ComboBoxItem Content="5s" Tag="5000" />
+                                        </ComboBox>
+                                    </StackPanel>
+                                    <CheckBox x:Name="PollNvmlCheck" Content="Poll NVML" IsChecked="True" Checked="PollNvmlCheck_Changed" Unchecked="PollNvmlCheck_Changed"
+                                              Foreground="#E2E8F0" FontFamily="Cascadia Mono, Consolas" FontSize="10" VerticalAlignment="Center" />
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
+
+        <!-- RIGHT WORKSPACE AREA -->
+        <DockPanel Grid.Column="1" LastChildFill="True">
+            <!-- Top Utility Bar -->
+            <Border DockPanel.Dock="Top" Background="{StaticResource BpCardBrush}" BorderBrush="{StaticResource BpInkBrush}" BorderThickness="0,0,0,2" Padding="16,10">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border Background="{StaticResource BpOkBrush}" BorderBrush="{StaticResource BpInkBrush}" BorderThickness="1" Padding="8,4" Margin="0,0,8,0"
+                                Visibility="{Binding ToastVisible, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{Binding ToastText}" Style="{StaticResource BpMonoText}" Foreground="#FFFFFF" FontSize="11" FontWeight="Bold" />
+                        </Border>
+                        <Button Style="{StaticResource BpPrimaryButton}" Command="{Binding MarkEventCommand}" Margin="0,0,8,0" ToolTip="Global shortcut: Ctrl+Shift+M">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Mark Event (Ctrl+Shift+M)" Foreground="#FFFFFF" FontFamily="Cascadia Mono, Consolas" FontSize="11" FontWeight="Bold" Margin="0,0,8,0" />
+                                <Border Background="#FFFFFF" Padding="5,0">
+                                    <TextBlock Text="{Binding EventMarkCount}" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpCobaltBrush}" FontSize="11" FontWeight="Bold" />
+                                </Border>
+                            </StackPanel>
+                        </Button>
+                        <Button Content="Release All Overrides" Command="{Binding ReleaseAllOverridesCommand}" Margin="0,0,8,0" ToolTip="Restore baseline fans, Dynamic Boost, GPU lock, and power plan through AppCoordinator">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource BpSecondaryButton}">
+                                    <Setter Property="Foreground" Value="{StaticResource BpInkBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding HasAnyActiveOverride}" Value="True">
+                                            <Setter Property="Background" Value="{StaticResource BpWarnBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{StaticResource BpWarnBrush}" />
+                                            <Setter Property="Foreground" Value="{StaticResource BpWarnBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                        <Button Content="Reset Peaks" Style="{StaticResource BpSecondaryButton}" Command="{Binding ResetPeaksCommand}" />
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border Background="{StaticResource BpInkBrush}" Padding="8,3" Margin="0,0,10,0">
+                            <TextBlock Text="AORUS//GRID-36" Style="{StaticResource BpMonoText}" Foreground="#FFFFFF" FontSize="11" FontWeight="Bold" />
+                        </Border>
+                        <TextBlock Text="{Binding ActivePageCode}" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpCobaltBrush}" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <!-- Blueprint Grid Canvas -->
+            <ScrollViewer Background="{StaticResource BpGridCanvasBrush}" VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="18">
+                    <!-- Persistent Latched Flashing Cutoff Banner -->
+                    <Border BorderBrush="{StaticResource BpInkBrush}" BorderThickness="2" Padding="12,8" Margin="0,0,0,12"
+                            Visibility="{Binding CutoffAlertVisible, Converter={StaticResource BoolToVis}}">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="#991B1B" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding CutoffFlashHigh}" Value="True">
+                                        <Setter Property="Background" Value="#DC2626" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <Button Content="Mute" Style="{StaticResource BpSecondaryButton}" Command="{Binding MuteAlarmCommand}" Margin="0,0,6,0" Padding="10,4" />
+                                <Button Content="Acknowledge" Style="{StaticResource BpPrimaryButton}" Command="{Binding AckCutoffCommand}" Padding="10,4" />
+                            </StackPanel>
+                            <TextBlock Text="{Binding CutoffAlertText}" Style="{StaticResource BpMonoText}" Foreground="#FFFFFF" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" />
+                        </DockPanel>
+                    </Border>
+
+                    <!-- Global Test-Session Mode Banner (Non-Persisted — Expires on Exit) -->
+                    <Border Background="#1E1B4B" BorderBrush="#6366F1" BorderThickness="1.5" Padding="10,6" Margin="0,0,0,10"
+                            Visibility="{Binding TestSessionBannerVisible, Converter={StaticResource BoolToVis}}">
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Exit Test Mode" Style="{StaticResource BpSecondaryButton}"
+                                    Command="{Binding ExitTestSessionCommand}" Padding="8,2" FontSize="10" Margin="10,0,0,0" />
+                            <TextBlock Text="{Binding TestSessionBannerText}" Style="{StaticResource BpMonoText}" Foreground="#E0E7FF" FontSize="11" FontWeight="Bold" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        </DockPanel>
+                    </Border>
+
+                    <!-- Secondary Alert Banner (Drift / Tug-of-War / Watchdog) -->
+                    <Border Background="{StaticResource BpWarnBgBrush}" BorderBrush="{StaticResource BpWarnBrush}" BorderThickness="1.5" Padding="10,6" Margin="0,0,0,12"
+                            Visibility="{Binding SecondaryAlertVisible, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="{Binding SecondaryAlertText}" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpWarnBrush}" FontSize="11" FontWeight="Bold" />
+                    </Border>
+
+                    <!-- Page Header -->
+                    <Border BorderBrush="{StaticResource BpInkBrush}" BorderThickness="0,0,0,2" Padding="0,0,0,8" Margin="0,0,0,16">
+                        <DockPanel>
+                            <Border DockPanel.Dock="Right" VerticalAlignment="Bottom">
+                                <Border.Style>
+                                    <Style TargetType="Border" BasedOn="{StaticResource BpBadgeBorder}">
+                                        <Setter Property="Background" Value="{StaticResource BpCardBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding MemJuncAdvisoryHot}" Value="True">
+                                                <Setter Property="Background" Value="{StaticResource BpWarnBgBrush}" />
+                                                <Setter Property="BorderBrush" Value="{StaticResource BpWarnBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock Text="{Binding MemJuncAdvisoryText}" Style="{StaticResource BpMonoText}" FontSize="10" FontWeight="Bold" />
+                            </Border>
+                            <StackPanel>
+                                <TextBlock Text="{Binding ActivePageTitle}" Style="{StaticResource BpUiText}" FontSize="22" FontWeight="Bold" />
+                                <TextBlock Text="{Binding ActivePageSubtitle}" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="11" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+
+                    <!-- Page 01: Overview & Telemetry (Increment 2) -->
+                    <views:OverviewPage x:Name="OverviewPageView"
+                                        DataContext="{Binding Overview}"
+                                        Visibility="{Binding DataContext.IsOverviewActive, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}" />
+
+                    <!-- Page 02: Profiles & Curves (Increment 3) -->
+                    <views:ProfilesPage x:Name="ProfilesPageView"
+                                        DataContext="{Binding Profiles}"
+                                        Visibility="{Binding DataContext.IsProfilesActive, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}" />
+
+                    <!-- Page 03: Thermal Safety (Increment 4) -->
+                    <views:ThermalSafetyPage x:Name="ThermalSafetyPageView"
+                                             DataContext="{Binding ThermalSafety}"
+                                             Visibility="{Binding DataContext.IsSafetyActive, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}" />
+
+                    <!-- Page 04: Telemetry & Logs (Increment 5) -->
+                    <views:TelemetryLogsPage x:Name="TelemetryLogsPageView"
+                                             DataContext="{Binding TelemetryLogs}"
+                                             Visibility="{Binding DataContext.IsLogsActive, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}" />
+
+                    <!-- Page 05: Power & Battery (Increment 6) -->
+                    <views:PowerBatteryPage x:Name="PowerBatteryPageView"
+                                            DataContext="{Binding PowerBattery}"
+                                            Visibility="{Binding DataContext.IsPowerActive, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}" />
+                </StackPanel>
+            </ScrollViewer>
+        </DockPanel>
+    </Grid>
+</Window>

@@ -104,3 +104,60 @@ public sealed record GovernorEvaluation
 
     public string PowerSourceLabel => OnAcPower.HasValue ? (OnAcPower.Value ? "AC" : "Battery") : "Unknown";
 }
+
+public sealed record GovernorThresholdValidationResult(
+    bool IsValid,
+    string? ErrorMessage,
+    int CpuStepDownC,
+    int CpuWarnC,
+    int CpuClampC,
+    int GpuStepDownC,
+    int GpuWarnC,
+    int GpuClampC);
+
+/// <summary>
+/// Atomic whole-set validator for governor temperature thresholds.
+/// Rejects the entire update if any field is non-numeric, out of bounds, or violates
+/// StepDown &lt; Warn &lt; Clamp. Never partially applies or auto-snaps mid-edit.
+/// </summary>
+public static class GovernorThresholdValidator
+{
+    public const int MinCpuC = 50;
+    public const int MaxCpuC = 105;
+    public const int MinGpuC = 45;
+    public const int MaxGpuC = 95;
+
+    public static GovernorThresholdValidationResult TryValidateSet(
+        string? cpuStepText,
+        string? cpuWarnText,
+        string? cpuClampText,
+        string? gpuStepText,
+        string? gpuWarnText,
+        string? gpuClampText)
+    {
+        if (!int.TryParse(cpuStepText?.Trim(), out int cpuStep) ||
+            !int.TryParse(cpuWarnText?.Trim(), out int cpuWarn) ||
+            !int.TryParse(cpuClampText?.Trim(), out int cpuClamp) ||
+            !int.TryParse(gpuStepText?.Trim(), out int gpuStep) ||
+            !int.TryParse(gpuWarnText?.Trim(), out int gpuWarn) ||
+            !int.TryParse(gpuClampText?.Trim(), out int gpuClamp))
+        {
+            return Invalid("All 6 threshold values must be whole integers (°C). No changes applied.");
+        }
+
+        if (cpuStep < MinCpuC || cpuClamp > MaxCpuC || cpuWarn < MinCpuC || cpuWarn > MaxCpuC)
+            return Invalid($"CPU thresholds must be within {MinCpuC}..{MaxCpuC}°C. No changes applied.");
+        if (gpuStep < MinGpuC || gpuClamp > MaxGpuC || gpuWarn < MinGpuC || gpuWarn > MaxGpuC)
+            return Invalid($"GPU thresholds must be within {MinGpuC}..{MaxGpuC}°C. No changes applied.");
+
+        if (!(cpuStep < cpuWarn && cpuWarn < cpuClamp))
+            return Invalid($"CPU ordering invalid ({cpuStep}/{cpuWarn}/{cpuClamp}): require StepDown < Warn < Clamp. No changes applied.");
+        if (!(gpuStep < gpuWarn && gpuWarn < gpuClamp))
+            return Invalid($"GPU ordering invalid ({gpuStep}/{gpuWarn}/{gpuClamp}): require StepDown < Warn < Clamp. No changes applied.");
+
+        return new GovernorThresholdValidationResult(true, null, cpuStep, cpuWarn, cpuClamp, gpuStep, gpuWarn, gpuClamp);
+    }
+
+    private static GovernorThresholdValidationResult Invalid(string msg) =>
+        new(false, msg, 0, 0, 0, 0, 0, 0);
+}

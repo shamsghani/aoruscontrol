@@ -128,7 +128,7 @@ Verified on `2026-12-13` on `NVIDIA GeForce RTX 4070 Laptop GPU` (Driver `617.14
 Implemented & unit-tested (`35 passed, 0 failed`):
 1. **Power Outlier Filtering (`TelemetrySanity`):** NVML power reads outside `0..220 W` (e.g., the `590 W` transient) are rejected (`PowerWatts = null`, `RejectedPowerWatts` recorded, `FilteredPowerOutlierCount` incremented) across `NvmlReader`, `ThermalGuard`, and `TemperatureGovernor`, preventing false active-load stuck faults or skewed peak power.
 2. **dGPU Sleep Handling (`getGpuTemp1 = 0`):** Treated as `GpuTempSleeping = true` / unavailable (`null`) instead of `0°C`. When sleeping (`GpuAsleep = true`), `TemperatureGovernor` skips missing-GPU, stuck-GPU, and 120 s idle-freeze fault checks while continuing CPU governance normally. Missing GPU reads while awake on AC still trigger `SensorFault` after 5 s.
-3. **AC/Battery Tracking:** `PowerPlanTelemetry.OnAcPower` is passed into `TemperatureGovernor.Evaluate(...)` (`OnAcPower`, `PowerSourceLabel`) and recorded in `GovernorDecisionLogger`, `MainWindow`, and `--governor`.
+3. **AC/Battery Tracking:** `PowerPlanTelemetry.OnAcPower` is passed into `TemperatureGovernor.Evaluate(...)` (`OnAcPower`, `PowerSourceLabel`) and recorded in `GovernorDecisionLogger`, `SwissBlueprintWindow` / `AppShellRuntime`, and `--governor`.
 4. **Idle Baseline & HWiNFO Offset (`--sample-cpu-temp`, AC, read-only):**
    - Run 1 (`01:19:59..01:20:10`, `n=10`): `getCpuTemp` `49–50°C` (avg **`49.6°C`**), `getGpuTemp1` `37–38°C`, `NVML` `37°C` (`2.9–3.2 W`), Fans `3115–3134 / 2986–2994 RPM`.
    - Run 2 simultaneous with HWiNFO64 (`01:22:11..01:22:16`, `n=5`): `getCpuTemp` **`48–49°C`** (avg **`48.6°C`**), `getGpuTemp1` `37–38°C`, `NVML` `36–37°C`.

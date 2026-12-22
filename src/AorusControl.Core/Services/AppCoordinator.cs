@@ -161,6 +161,111 @@ public sealed class AppCoordinator : IDisposable
         Governor.UpdateConfig(sanitized);
     }
 
+    public PlanEnsureResult EnableManagedPlan(string basePlanName, bool onAc, DateTime nowUtc, out ReconcileResult capResult)
+    {
+        string? fallbackOrig = !string.IsNullOrWhiteSpace(OriginalPowerPlanGuid)
+            ? OriginalPowerPlanGuid
+            : (Reconciler.OriginalPlanGuid != Guid.Empty ? Reconciler.OriginalPlanGuid.ToString() : null);
+
+        PlanEnsureResult ensure = Reconciler.EnsureAndActivateManagedPlan(basePlanName, fallbackOrig);
+        if (!ensure.Success || ensure.ManagedPlanGuid == Guid.Empty)
+        {
+            capResult = new ReconcileResult { AuditNotes = [$"EnableManagedPlan failed: {ensure.Message}"] };
+            return ensure;
+        }
+
+        ManagePowerPlan = true;
+        if (ensure.OriginalPlanGuid != Guid.Empty && string.IsNullOrWhiteSpace(OriginalPowerPlanGuid))
+            OriginalPowerPlanGuid = ensure.OriginalPlanGuid.ToString();
+
+        PowerProfileSpec prof = Settings.GetSelectedProfile();
+        Watchdog.EnsureRunningForOverrides(
+            true,
+            Reconciler.BuildOwnershipSnapshot(prof.AcCpuCaps, prof.BatteryCpuCaps),
+            OriginalPowerPlanGuid,
+            PausedAutoPowerPlanPath,
+            nowUtc,
+            out _);
+
+        capResult = ApplyProfileCpuCaps(onAc, nowUtc, bothSources: true);
+        return ensure;
+    }
+
+    public bool DisableManagedPlan(bool onAc, DateTime nowUtc, out string message)
+    {
+        if (IsGovernorArmed)
+            _ = DisarmGovernor(onAc, skipPlanReclaim: true, nowUtc);
+
+        ManagePowerPlan = false;
+        PowerProfileSpec prof = Settings.GetSelectedProfile();
+        Guid origGuid = Guid.TryParse(OriginalPowerPlanGuid, out Guid parsed) && parsed != Guid.Empty
+            ? parsed
+            : Reconciler.OriginalPlanGuid;
+
+        bool ok = Reconciler.RestoreOriginalPlan(origGuid, prof.AcCpuCaps, prof.BatteryCpuCaps, out message);
+        if (!Reconciler.HasAnyOwnedOverride)
+            Watchdog.StopCleanly();
+        else
+            Watchdog.EnsureRunningForOverrides(
+                true,
+                Reconciler.BuildOwnershipSnapshot(prof.AcCpuCaps, prof.BatteryCpuCaps),
+                OriginalPowerPlanGuid,
+                PausedAutoPowerPlanPath,
+                nowUtc,
+                out _);
+
+        return ok;
+    }
+
+    public PlanEnsureResult RecloneManagedPlan(string basePlanName, bool onAc, DateTime nowUtc, out ReconcileResult? capResult)
+    {
+        string? fallbackOrig = !string.IsNullOrWhiteSpace(OriginalPowerPlanGuid)
+            ? OriginalPowerPlanGuid
+            : (Reconciler.OriginalPlanGuid != Guid.Empty ? Reconciler.OriginalPlanGuid.ToString() : null);
+
+        PlanEnsureResult ensure = Reconciler.RecloneManagedPlan(basePlanName, fallbackOrig);
+        if (!ensure.Success || ensure.ManagedPlanGuid == Guid.Empty)
+        {
+            capResult = null;
+            return ensure;
+        }
+
+        if (ManagePowerPlan)
+        {
+            capResult = ApplyProfileCpuCaps(onAc, nowUtc, bothSources: true);
+        }
+        else
+        {
+            PowerProfileSpec prof = Settings.GetSelectedProfile();
+            capResult = ApplyProfileCpuCaps(onAc, nowUtc, bothSources: true);
+            Guid origGuid = ensure.OriginalPlanGuid != Guid.Empty
+                ? ensure.OriginalPlanGuid
+                : Reconciler.OriginalPlanGuid;
+            if (origGuid != Guid.Empty)
+                _ = Reconciler.RestoreOriginalPlan(origGuid, prof.AcCpuCaps, prof.BatteryCpuCaps, out _);
+        }
+
+        return ensure;
+    }
+
+    public ReconcileResult ApplyRuntimeProfileCaps(CpuFreqCapProfile acCaps, CpuFreqCapProfile dcCaps, bool onAc, DateTime nowUtc)
+    {
+        PowerProfileId pid = Settings.SelectedPowerProfile;
+        var updatedProfiles = new Dictionary<PowerProfileId, PowerProfileSpec>(Settings.PowerProfiles);
+        if (updatedProfiles.TryGetValue(pid, out PowerProfileSpec? cur))
+        {
+            updatedProfiles[pid] = cur with { AcCpuCaps = acCaps, BatteryCpuCaps = dcCaps };
+        }
+        Settings = (Settings with { PowerProfiles = updatedProfiles }).Sanitize();
+        if (!ManagePowerPlan)
+            return new ReconcileResult { AuditNotes = ["Runtime CPU caps updated (plan unmanaged — will apply when managed plan is enabled)."] };
+
+        return ApplyProfileCpuCaps(onAc, nowUtc, bothSources: true);
+    }
+
+    public ChargeWriteResult SetBatteryChargeLimit(int? stopPercent) =>
+        Reconciler.SetBatteryChargeLimit(stopPercent);
+
     public ReconcileResult ApplyProfileCpuCaps(bool onAc, DateTime nowUtc, bool bothSources = false)
     {
         PowerProfileSpec prof = Settings.GetSelectedProfile();
@@ -254,11 +359,12 @@ public sealed class AppCoordinator : IDisposable
         GovernorEvaluation govEval = Governor.Evaluate(nowUtc, govEc, govGpu, onAc, govHwinfo);
 
         // 4. Evaluate staged fan release ladder
-        bool extTurboPreExisting = Reconciler.PreservedExternalTurbo ||
-                                   (!Reconciler.FixedFanOverrideOwned &&
-                                    realEc.IsAvailable &&
-                                    realEc.FixedFanStatus == 1 &&
-                                    realEc.FixedFanSpeed == HardwareDesiredStateResolver.GovernorWarningFanDuty);
+        bool ecShowsTurbo229 = realEc.IsAvailable &&
+                               realEc.FixedFanStatus == 1 &&
+                               realEc.FixedFanSpeed == HardwareDesiredStateResolver.GovernorWarningFanDuty;
+        bool extTurboPreExisting = realEc.IsAvailable
+            ? (!Reconciler.FixedFanOverrideOwned && ecShowsTurbo229)
+            : Reconciler.PreservedExternalTurbo;
 
         int? activeLadderDuty = FanLadder.Evaluate(
             nowUtc,
@@ -347,6 +453,39 @@ public sealed class AppCoordinator : IDisposable
             ResumeResult = resumeRes,
             ActiveLadderFixedDuty = activeLadderDuty
         };
+    }
+
+    public ReconcileResult ReleaseAllOverrides(bool onAc, bool skipPlanReclaim, DateTime nowUtc)
+    {
+        IsGovernorArmed = false;
+        Governor.UpdateConfig(Governor.Config with { LogOnly = true });
+        FanLadder.Reset();
+
+        // Reset runtime session selection back to baseline (never persists over user defaults).
+        Settings = (Settings with
+        {
+            SelectedPowerProfile = PowerProfileId.Performance,
+            SelectedFanProfile = FanProfileMode.Normal,
+            PerformanceDisableDynamicBoost = false
+        }).Sanitize();
+
+        PowerProfileSpec prof = Settings.GetSelectedProfile();
+        ReconcileResult res = Reconciler.ReleaseAllOverrides(
+            prof.AcCpuCaps,
+            prof.BatteryCpuCaps,
+            Settings.BasePlanName,
+            skipPlanReclaim);
+
+        bool stillNeedWatchdog = Reconciler.HasAnyOwnedOverride;
+        Watchdog.EnsureRunningForOverrides(
+            stillNeedWatchdog,
+            Reconciler.BuildOwnershipSnapshot(prof.AcCpuCaps, prof.BatteryCpuCaps),
+            OriginalPowerPlanGuid,
+            PausedAutoPowerPlanPath,
+            nowUtc,
+            out _);
+
+        return res;
     }
 
     public ReconcileResult ShutdownClean(bool onAc)
