@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using AorusControl.Core.Services;
 
 namespace AorusControl.Core.Hardware;
 
@@ -64,8 +65,7 @@ public static class GpuClockController
 
     public static string GetDefaultMarkerPath(string? baseDir = null)
     {
-        string root = string.IsNullOrWhiteSpace(baseDir) ? AppContext.BaseDirectory : baseDir;
-        return Path.Combine(root, "logs", "gpu-clock-lock.marker");
+        return Path.Combine(AppPaths.ResolveLogsDirectory(baseDir), "gpu-clock-lock.marker");
     }
 
     public static int SanitizeGovernorClampMaxMHz(int maxMHz) =>

@@ -191,7 +191,14 @@ public sealed class AppShellRuntime : IDisposable
         }
 
         string logsDir = GetLogsDirectory();
-        Directory.CreateDirectory(logsDir);
+        try
+        {
+            Directory.CreateDirectory(logsDir);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            /* non-admin read-only ProgramFiles launch */
+        }
         int pid = Environment.ProcessId;
         string runId = Guid.NewGuid().ToString("N");
         string wdStatePath = Path.Combine(logsDir, $"watchdog-state-app-{pid}-{runId}.json");

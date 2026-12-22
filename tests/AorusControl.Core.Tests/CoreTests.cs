@@ -151,6 +151,7 @@ internal static class Program
         Run("DeferredAutoArmController_Waits3ValidTicksTimesOutAt60sAndRespectsBootLoopBreaker", DeferredAutoArmController_Waits3ValidTicksTimesOutAt60sAndRespectsBootLoopBreaker);
         Run("AppSettingsV2_Stage7SettingsRoundtripAndIsolatedSavePreservesProfile", AppSettingsV2_Stage7SettingsRoundtripAndIsolatedSavePreservesProfile);
         Run("BootPlanRecoveryService_SkipsNonAdminAndNoOpsWhenCapsNormal", BootPlanRecoveryService_SkipsNonAdminAndNoOpsWhenCapsNormal);
+        Run("GpuClockController_GetDefaultMarkerPath_RoutesProgramFilesToProgramDataState", GpuClockController_GetDefaultMarkerPath_RoutesProgramFilesToProgramDataState);
 
         Console.WriteLine();
         Console.WriteLine($"Tests complete: {_passed} passed, {_failed} failed.");
@@ -5963,5 +5964,18 @@ internal static class Program
         var clean = BootPlanRecoveryService.RecoverIfNeeded(settings, isAdmin: true, ops);
         AssertTrue(clean.Ran && !clean.RecoveredCaps && !clean.RestoredActivePlan && !clean.HadFailure && ops.Calls.Count == 0,
             "Healthy inactive managed plan must be a strict no-op with zero writes");
+    }
+
+    private static void GpuClockController_GetDefaultMarkerPath_RoutesProgramFilesToProgramDataState()
+    {
+        string pfInstall = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "AorusControl");
+        string expectedPf = Path.Combine(AppPaths.ProgramDataStateDirectory, "logs", "gpu-clock-lock.marker");
+        AssertEqual(expectedPf, GpuClockController.GetDefaultMarkerPath(pfInstall),
+            "ProgramFiles install must route GPU lock marker to ProgramData\\AorusControl\\State\\logs");
+
+        string portable = Path.Combine(Path.GetTempPath(), "aorus-portable-marker-test");
+        string expectedPortable = Path.Combine(portable, "logs", "gpu-clock-lock.marker");
+        AssertEqual(expectedPortable, GpuClockController.GetDefaultMarkerPath(portable),
+            "Portable/dev install must keep GPU lock marker under <baseDir>\\logs");
     }
 }

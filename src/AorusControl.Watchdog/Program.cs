@@ -67,7 +67,7 @@ internal static class Program
         bool hasExplicitLog = !string.IsNullOrWhiteSpace(logPath);
         string resolvedLog = hasExplicitLog
             ? logPath!
-            : Path.Combine(AppContext.BaseDirectory, "logs", $"watchdog-{DateTime.Now:yyyyMMdd-HHmmss}.log");
+            : Path.Combine(AppPaths.ResolveLogsDirectory(), $"watchdog-{DateTime.Now:yyyyMMdd-HHmmss}.log");
 
         string? logDir = Path.GetDirectoryName(resolvedLog);
         if (!string.IsNullOrWhiteSpace(logDir))
