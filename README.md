@@ -27,6 +27,34 @@ Full empirically verified WMI surface, GCC mode table, and early stage notes liv
 
 ---
 
+## Screenshots (`AORUS//GRID-36` Swiss Blueprint UI)
+
+> Rendered from the pure in-memory preview mode (`--ui-swiss-preview <preset>`) at `1280×800`.
+
+### 01 // Overview & Telemetry — 120-sample trend plotter, MemJunc advisory & active overrides
+![Overview & Telemetry](docs/screenshots/01-overview.png)
+
+### 02 // Profiles & Curves — Requested vs verified read-back, `5×4` safety matrix & read-only EC curve
+![Profiles & Curves](docs/screenshots/02-profiles-curves.png)
+
+### 03 // Thermal Safety — Armed Hard Clamp, Test-Session banner, atomic thresholds & validation status
+![Thermal Safety](docs/screenshots/03-thermal-safety.png)
+
+### 04 // Telemetry & Logs — Live recorders, async full-CSV cutoff scan & Recycle-Bin log hygiene
+![Telemetry & Logs](docs/screenshots/04-telemetry-logs.png)
+
+<details>
+<summary><strong>04 // Hotkey conflict decoding (<code>Win32 1409</code>) & non-admin crash forensics</strong></summary>
+
+![Telemetry Hotkey 1409 & Non-Admin Forensics](docs/screenshots/04-telemetry-hotkey-1409.png)
+
+</details>
+
+### 05 // Power & Battery — Charge limit, managed plan, `%ProgramFiles%` autostart & boot-loop breaker
+![Power & Battery](docs/screenshots/05-power-battery.png)
+
+---
+
 ## Why AorusControl Exists
 
 Vendor laptop control apps frequently mix opaque EC writes, aggressive background polling, unverified fan curves, and no crash recovery. If a control app hangs or crashes while fans are pinned low or CPU/GPU clocks are clamped, your laptop is left in a bad state until reboot.
@@ -224,7 +252,8 @@ From an **elevated Administrator PowerShell**:
 ├── docs/
 │   ├── wmi-map.md                 # Empirically verified AORUS 16X ASG (BIOS FF2) WMI map
 │   ├── PORTING.md                 # Staged P0→P7 guide & touchpoints for other laptops
-│   └── AGENT_PORTING_PROMPT.md    # Drop-in playbook & prompts for local coding agents
+│   ├── AGENT_PORTING_PROMPT.md    # Drop-in playbook & prompts for local coding agents
+│   └── screenshots/               # Stage 7 Swiss Blueprint UI screenshots (1280×800)
 ├── scripts/
 │   ├── probe-laptop.ps1           # 100% read-only discovery tool for any Windows laptop
 │   ├── install-aoruscontrol.ps1   # Hardened %ProgramFiles% + %ProgramData% installer
