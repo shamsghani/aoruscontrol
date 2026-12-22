@@ -8,3 +8,5 @@ logs/
 *.csv
 *.CSV
 aorus-settings.json
+aorus-settings.json.bak
+*.corrupt.*

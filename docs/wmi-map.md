@@ -1,6 +1,8 @@
 # AORUS 16X ASG — WMI & Control Surface Map
 
-> **Safety status (Phase 2):** Read-only telemetry via `GB_WMIACPI_Get`, `nvml.dll`, and Windows power APIs, plus **only** `SetChargePolicy` and `SetChargeStop` on `GB_WMIACPI_Set` (isolated in `GigabyteWmiWriter.cs` with read-back verification). Zero fan/thermal/GPU WMI writes are enabled yet.
+> **Reference Hardware Map:** This document records the empirically verified WMI & hardware control surface for the **GIGABYTE AORUS 16X ASG (BIOS `FF2`)**. The early sections retain Phase 2 discovery notes for provenance; full runtime control is implemented behind the single-writer `AppCoordinator` / `HardwareReconciler` stack and out-of-process `aorus-watchdog.exe`.
+>
+> **Adapting to a different laptop?** Do not assume any method, duty scale, or polarity below matches your model. Start with [docs/PORTING.md](PORTING.md), [docs/AGENT_PORTING_PROMPT.md](AGENT_PORTING_PROMPT.md), and `scripts/probe-laptop.ps1`.
 
 ---
 

@@ -641,7 +641,7 @@ internal static class Program
                 BaselineNvThermalTarget = 0,
                 FixedFanOverrideOwned = true,
                 GpuClocksLocked = true,
-                PausedAutoPowerPlanPath = @"C:\Users\user\AppData\Local\AutoPowerPlan\AutoPowerPlan.exe"
+                PausedAutoPowerPlanPath = @"C:\Users\testuser\AppData\Local\AutoPowerPlan\AutoPowerPlan.exe"
             };
             WatchdogProtocol.SaveState(statePath, st);
             WatchdogState? loaded = WatchdogProtocol.LoadState(statePath);
@@ -650,7 +650,7 @@ internal static class Program
             AssertEqual(false, loaded.CleanExit);
             AssertEqual(true, loaded.FixedFanOverrideOwned);
             AssertEqual(true, loaded.GpuClocksLocked);
-            AssertEqual(@"C:\Users\user\AppData\Local\AutoPowerPlan\AutoPowerPlan.exe", loaded.PausedAutoPowerPlanPath);
+            AssertEqual(@"C:\Users\testuser\AppData\Local\AutoPowerPlan\AutoPowerPlan.exe", loaded.PausedAutoPowerPlanPath);
 
             WatchdogProtocol.SaveState(statePath, loaded with { CleanExit = true });
             WatchdogState? loadedClean = WatchdogProtocol.LoadState(statePath);
@@ -3490,7 +3490,11 @@ internal static class Program
             }
         }
 
-        foreach (string legacy in new[] { @"C:\Users\user\eco-mine.csv", @"C:\Users\user\gcc-eco.csv" })
+        foreach (string legacy in new[]
+                 {
+                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "eco-mine.csv"),
+                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "gcc-eco.csv")
+                 })
         {
             if (!File.Exists(legacy)) continue;
             LegacyReplayReport lr = SessionAnalyzer.ReplayLegacyGpuCsv(legacy);
