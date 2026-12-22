@@ -344,6 +344,9 @@ public sealed class AppCoordinator : IDisposable
             FanLadder.ResetTimersOnResume();
         }
 
+        // 1b. Refresh passive EC baselines while idle with zero owned overrides
+        Reconciler.RefreshPassiveBaselinesIfIdle(realEc);
+
         // 2. Dynamic thermal floor always sees real un-mocked sensors
         FanSafetyResolution fanSafety = DynamicFloor.Evaluate(
             nowUtc,

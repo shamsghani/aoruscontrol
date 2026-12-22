@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using AorusControl.Core.Hardware;
+using AorusControl.Core.Services;
 
 namespace AorusControl.Core.Models;
 
@@ -189,11 +190,20 @@ public sealed record GraduatedClampSettings
 /// </summary>
 public sealed record ThermalGuardSettings
 {
+    // Unarmed / Log-Only / SensorFault fallback thresholds
     public int CpuWarnC { get; init; } = 88;
     public int CpuCutoffC { get; init; } = 92;
     public int GpuWarnC { get; init; } = 82;
     public int GpuCutoffC { get; init; } = 85;
     public int? GpuHotspotCutoffC { get; init; } = 98;
+
+    // Armed governor-protected thresholds (user locked: keep advisory at 88/82°C; Armed hotspot provisional)
+    public int ArmedCpuWarnC { get; init; } = 88;
+    public int ArmedCpuCutoffC { get; init; } = 97;
+    public int ArmedGpuWarnC { get; init; } = 82;
+    public int ArmedGpuCutoffC { get; init; } = 89;
+    public int? ArmedGpuHotspotCutoffC { get; init; } = 100;
+    public bool ArmedGpuHotspotProvisional { get; init; } = true;
 
     public ThermalGuardSettings Sanitize()
     {
@@ -205,15 +215,74 @@ public sealed record ThermalGuardSettings
             ? Math.Clamp(GpuHotspotCutoffC.Value, 70, 115)
             : null;
 
+        int armedCpuCut = Math.Clamp(Math.Max(ArmedCpuCutoffC, cpuCut), 50, 105);
+        int armedCpuWarn = Math.Clamp(ArmedCpuWarnC, 40, armedCpuCut - 1);
+        int armedGpuCut = Math.Clamp(Math.Max(ArmedGpuCutoffC, gpuCut), 50, 95);
+        int armedGpuWarn = Math.Clamp(ArmedGpuWarnC, 40, armedGpuCut - 1);
+        int? armedHotspot = ArmedGpuHotspotCutoffC.HasValue
+            ? Math.Clamp(ArmedGpuHotspotCutoffC.Value, 70, 115)
+            : null;
+
         return this with
         {
             CpuWarnC = cpuWarn,
             CpuCutoffC = cpuCut,
             GpuWarnC = gpuWarn,
             GpuCutoffC = gpuCut,
-            GpuHotspotCutoffC = hotspot
+            GpuHotspotCutoffC = hotspot,
+            ArmedCpuWarnC = armedCpuWarn,
+            ArmedCpuCutoffC = armedCpuCut,
+            ArmedGpuWarnC = armedGpuWarn,
+            ArmedGpuCutoffC = armedGpuCut,
+            ArmedGpuHotspotCutoffC = armedHotspot,
+            ArmedGpuHotspotProvisional = ArmedGpuHotspotProvisional
         };
     }
+}
+
+public sealed record HotkeyBindingSettings
+{
+    public const uint ModAlt = 0x0001;
+    public const uint ModControl = 0x0002;
+    public const uint ModShift = 0x0004;
+    public const uint ModWin = 0x0008;
+    public const uint ModNoRepeat = 0x4000;
+    public const uint DefaultVirtualKey = 0x4D; // VK_M
+
+    public bool Enabled { get; init; } = true;
+    public bool Ctrl { get; init; } = true;
+    public bool Shift { get; init; } = true;
+    public bool Alt { get; init; } = false;
+    public bool Win { get; init; } = false;
+    public uint VirtualKey { get; init; } = DefaultVirtualKey;
+
+    [JsonIgnore]
+    public uint Win32Modifiers =>
+        (Ctrl ? ModControl : 0u) |
+        (Shift ? ModShift : 0u) |
+        (Alt ? ModAlt : 0u) |
+        (Win ? ModWin : 0u) |
+        ModNoRepeat;
+
+    [JsonIgnore]
+    public string ChordLabel
+    {
+        get
+        {
+            var parts = new List<string>(5);
+            if (Ctrl) parts.Add("Ctrl");
+            if (Alt) parts.Add("Alt");
+            if (Shift) parts.Add("Shift");
+            if (Win) parts.Add("Win");
+            parts.Add(HotkeyValidator.FormatKeyName(VirtualKey));
+            return string.Join("+", parts);
+        }
+    }
+
+    [JsonIgnore]
+    public string DisplayLabel => Enabled ? ChordLabel : "Disabled";
+
+    public static HotkeyBindingSettings CreateDefault() => new();
 }
 
 /// <summary>
@@ -281,6 +350,7 @@ public sealed record AppSettingsV2
     public GovernorConfig GovernorThresholds { get; init; } = new();
     public FanReleaseLadderSettings FanReleaseLadder { get; init; } = new();
     public ThermalGuardSettings ThermalGuard { get; init; } = new();
+    public HotkeyBindingSettings MarkEventHotkey { get; init; } = HotkeyBindingSettings.CreateDefault();
     public Stage7BootRecoverySettings Stage7 { get; init; } = new();
 
     /// <summary>
@@ -309,6 +379,8 @@ public sealed record AppSettingsV2
                     GpuMaxClockMHz = ProfileCatalog.SanitizeProfileGpuClockMHz(candidate.GpuMaxClockMHz),
                     AllowDynamicBoostOffToggle = id == PowerProfileId.Performance,
                     GpuValuesMeasured = candidate.GpuValuesMeasured || def.GpuValuesMeasured,
+                    AcCpuCapsProvisional = candidate.AcCpuCapsProvisional || def.AcCpuCapsProvisional,
+                    BatteryCapsProvisional = candidate.BatteryCapsProvisional || def.BatteryCapsProvisional,
                     ProvisionalNote = string.IsNullOrWhiteSpace(candidate.ProvisionalNote) ? def.ProvisionalNote : candidate.ProvisionalNote,
                     ThermalSummary = string.IsNullOrWhiteSpace(candidate.ThermalSummary) ? def.ThermalSummary : candidate.ThermalSummary,
                     BenchmarkReferenceNote = string.IsNullOrWhiteSpace(candidate.BenchmarkReferenceNote) ? def.BenchmarkReferenceNote : candidate.BenchmarkReferenceNote
@@ -336,6 +408,9 @@ public sealed record AppSettingsV2
         GraduatedClampSettings safeClamp = (GovernorClamp ?? new GraduatedClampSettings()).Sanitize();
         FanReleaseLadderSettings safeLadder = (FanReleaseLadder ?? new FanReleaseLadderSettings()).Sanitize();
         ThermalGuardSettings safeGuard = (ThermalGuard ?? new ThermalGuardSettings()).Sanitize();
+        HotkeyBindingSettings safeHotkey = MarkEventHotkey != null && HotkeyValidator.Validate(MarkEventHotkey).IsValid
+            ? MarkEventHotkey
+            : HotkeyBindingSettings.CreateDefault();
         Stage7BootRecoverySettings safeStage7 = Stage7 ?? new Stage7BootRecoverySettings();
 
         return this with
@@ -350,6 +425,7 @@ public sealed record AppSettingsV2
             GovernorThresholds = safeGov,
             FanReleaseLadder = safeLadder,
             ThermalGuard = safeGuard,
+            MarkEventHotkey = safeHotkey,
             Stage7 = safeStage7
         };
     }

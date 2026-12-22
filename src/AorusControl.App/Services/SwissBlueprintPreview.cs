@@ -42,6 +42,9 @@ public sealed record SwissPreviewPayload(
     bool HotkeyRegistered = true,
     int HotkeyErrorCode = 0,
     IReadOnlyList<string>? RecentMarks = null,
+    string? HotkeyDisplayLabel = null,
+    string? HotkeyStatusMessage = null,
+    bool HotkeyEnabled = true,
     LogFolderStats? PreviewLogStats = null,
     LogCleanupPlan? PreviewCleanupPlan = null,
     ForensicsSnapshot? PreviewForensics = null,
@@ -238,6 +241,9 @@ public static class SwissBlueprintPreview
                 false, false, GovernorState.Normal, "None (Log-Only)", false, null,
                 IsAdmin: false, ManagingPlan: false, false, false, "", null, curve, 0,
                 HotkeyRegistered: false, HotkeyErrorCode: 1409,
+                HotkeyDisplayLabel: "Ctrl+Shift+M",
+                HotkeyStatusMessage: Win32HotkeyErrorDecoder.FormatFailure("Ctrl+Shift+M", 1409),
+                HotkeyEnabled: true,
                 PreviewLogStats: stats, PreviewForensics: forensics);
         }
 
@@ -258,11 +264,17 @@ public static class SwissBlueprintPreview
 
         if (key == "safety-armed-clamp-test-mode")
         {
-            var testGuard = new ThermalGuard { CpuWarnC = 84, CpuCutoffC = 88, GpuWarnC = 81, GpuCutoffC = 85, GpuHotspotCutoffC = 98 };
+            var testPreset = new TestSessionAlarmPreset("Test-Session 88/85/98°C", 84, 88, 81, 85, 98);
+            var testGuard = new ThermalGuard();
+            testGuard.ApplyEffectiveConfig(ThermalGuardTierResolver.Resolve(settings.ThermalGuard, armedProtectionActive: true, activeTestPreset: testPreset));
             var ec = MakeEc(93, 83, 6550, 6180, 229, fixedOn: 1, fixedSpd: 229, dynGetter: 0);
             var gpu = MakeGpu(82, 48.6, 115.0, 1500, 8000, 0, "SwPwrCap");
             var eval = MakeGovEval(GovernorState.Clamp, GovernorClampTier.Hard, "Hard Clamp active: CPU E2000/P2400 · GPU <=1500 MHz · Fans 229/229", 93, 0.22, 83, 0.12);
-            var snap = MakeSnapshot(DateTime.Now, ec, gpu, MakeHwinfo(94, 93, 35.4, 88.2, 93.5), eval, GuardState.Ok, "OK");
+            var snap = MakeSnapshot(DateTime.Now, ec, gpu, MakeHwinfo(94, 93, 35.4, 88.2, 93.5), eval, GuardState.Ok, "OK") with
+            {
+                GovernorArmed = true,
+                GuardTier = testGuard.ActiveTier.ToString()
+            };
             var safetyRb = new ProfileReadbackReport([], false, "PREVIEW");
             var sim = new SimulatedSensorOverride { Enabled = true, CpuTempC = 99, GpuTempC = 89 };
             return new SwissPreviewPayload(
@@ -272,7 +284,7 @@ public static class SwissBlueprintPreview
                 IsAdmin: true, ManagingPlan: true, CutoffLatched: false, CutoffFlashHigh: false,
                 CutoffText: "", SecondaryAlert: null, FanCurve: curve, EventMarkCount: 2,
                 TestSessionActive: true,
-                TestSessionBanner: "TEST-SESSION MODE ACTIVE (NON-PERSISTED — EXPIRES ON EXIT): Test-Session 88/85/98°C  |  Alarms: CPU 88°C / GPU 85°C / Hotspot 98°C",
+                TestSessionBanner: "TEST-SESSION MODE ACTIVE (NON-PERSISTED — EXPIRES ON EXIT): Test-Session 88/85/98°C  |  Overrides Armed tier (97/89/100°C* · Adv 88/82°C)",
                 SimOverride: sim);
         }
 

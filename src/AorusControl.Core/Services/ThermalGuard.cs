@@ -2,6 +2,71 @@ using AorusControl.Core.Models;
 
 namespace AorusControl.Core.Services;
 
+public enum ThermalGuardTier
+{
+    Unarmed,
+    Armed,
+    TestSession
+}
+
+public sealed record EffectiveThermalGuardConfig(
+    ThermalGuardTier Tier,
+    int CpuWarnC,
+    int CpuCutoffC,
+    int GpuWarnC,
+    int GpuCutoffC,
+    int? GpuHotspotCutoffC,
+    bool HotspotProvisional,
+    string TierLabel);
+
+public static class ThermalGuardTierResolver
+{
+    public static EffectiveThermalGuardConfig Resolve(
+        ThermalGuardSettings settings,
+        bool armedProtectionActive,
+        TestSessionAlarmPreset? activeTestPreset = null)
+    {
+        ThermalGuardSettings s = (settings ?? new ThermalGuardSettings()).Sanitize();
+        if (activeTestPreset != null)
+        {
+            return new EffectiveThermalGuardConfig(
+                ThermalGuardTier.TestSession,
+                activeTestPreset.CpuWarnC,
+                activeTestPreset.CpuCutoffC,
+                activeTestPreset.GpuWarnC,
+                activeTestPreset.GpuCutoffC,
+                activeTestPreset.GpuHotspotCutoffC,
+                HotspotProvisional: false,
+                TierLabel: $"TEST-SESSION ({activeTestPreset.CpuCutoffC}/{activeTestPreset.GpuCutoffC}/{activeTestPreset.GpuHotspotCutoffC}°C)");
+        }
+
+        if (armedProtectionActive)
+        {
+            string hsLbl = s.ArmedGpuHotspotCutoffC.HasValue ? $"{s.ArmedGpuHotspotCutoffC}" : "--";
+            return new EffectiveThermalGuardConfig(
+                ThermalGuardTier.Armed,
+                s.ArmedCpuWarnC,
+                s.ArmedCpuCutoffC,
+                s.ArmedGpuWarnC,
+                s.ArmedGpuCutoffC,
+                s.ArmedGpuHotspotCutoffC,
+                HotspotProvisional: s.ArmedGpuHotspotProvisional,
+                TierLabel: $"ARMED ({s.ArmedCpuCutoffC}/{s.ArmedGpuCutoffC}/{hsLbl}°C{(s.ArmedGpuHotspotProvisional ? "*" : "")} · Adv {s.ArmedCpuWarnC}/{s.ArmedGpuWarnC}°C)");
+        }
+
+        string uHsLbl = s.GpuHotspotCutoffC.HasValue ? $"{s.GpuHotspotCutoffC}" : "--";
+        return new EffectiveThermalGuardConfig(
+            ThermalGuardTier.Unarmed,
+            s.CpuWarnC,
+            s.CpuCutoffC,
+            s.GpuWarnC,
+            s.GpuCutoffC,
+            s.GpuHotspotCutoffC,
+            HotspotProvisional: false,
+            TierLabel: $"UNARMED ({s.CpuCutoffC}/{s.GpuCutoffC}/{uHsLbl}°C · Adv {s.CpuWarnC}/{s.GpuWarnC}°C)");
+    }
+}
+
 /// <summary>
 /// Evaluates CPU and GPU temperatures against warning and hard-cutoff thresholds,
 /// debouncing borderline spikes while tripping immediately on severe overshoots.
@@ -13,6 +78,7 @@ public sealed class ThermalGuard
     private int _consecutiveHotspotCutoff;
     private bool _cutoffLatched;
 
+    public ThermalGuardTier ActiveTier { get; private set; } = ThermalGuardTier.Unarmed;
     public int CpuWarnC { get; set; } = 88;
     public int CpuCutoffC { get; set; } = 92;
     public int GpuWarnC { get; set; } = 82;
@@ -89,7 +155,13 @@ public sealed class ThermalGuard
             string detail = reasons.Count > 0
                 ? string.Join(" & ", reasons)
                 : "Cutoff latched (acknowledge to clear)";
-            return (GuardState.Cutoff, $"CUTOFF: {detail} — QUIT GAME / STOP LOAD NOW");
+            string tierTag = ActiveTier switch
+            {
+                ThermalGuardTier.Armed => " [ARMED]",
+                ThermalGuardTier.TestSession => " [TEST-SESSION]",
+                _ => string.Empty
+            };
+            return (GuardState.Cutoff, $"CUTOFF{tierTag}: {detail} — QUIT GAME / STOP LOAD NOW");
         }
 
         var warns = new List<string>();
@@ -99,6 +171,31 @@ public sealed class ThermalGuard
             return (GuardState.Warning, $"WARNING: {string.Join(" & ", warns)}");
 
         return (GuardState.Ok, "OK");
+    }
+
+    public void ApplyEffectiveConfig(EffectiveThermalGuardConfig cfg)
+    {
+        ArgumentNullException.ThrowIfNull(cfg);
+        bool changed = ActiveTier != cfg.Tier ||
+                       CpuCutoffC != cfg.CpuCutoffC ||
+                       GpuCutoffC != cfg.GpuCutoffC ||
+                       GpuHotspotCutoffC != cfg.GpuHotspotCutoffC;
+
+        ActiveTier = cfg.Tier;
+        CpuWarnC = cfg.CpuWarnC;
+        CpuCutoffC = cfg.CpuCutoffC;
+        GpuWarnC = cfg.GpuWarnC;
+        GpuCutoffC = cfg.GpuCutoffC;
+        GpuHotspotCutoffC = cfg.GpuHotspotCutoffC;
+
+        if (changed)
+        {
+            // Reset consecutive counters on tier transition so samples from two tiers never combine;
+            // NEVER clear _cutoffLatched automatically (requires explicit Acknowledge/ResetCutoff).
+            _consecutiveCpuCutoff = 0;
+            _consecutiveGpuCutoff = 0;
+            _consecutiveHotspotCutoff = 0;
+        }
     }
 
     public void ResetCutoff()

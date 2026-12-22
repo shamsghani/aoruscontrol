@@ -35,6 +35,7 @@ public sealed class ShellViewModel : ObservableObject
     private int _pollIntervalMs = 1000;
     private int _trayBehaviorIndex;
     private int _eventMarkCount;
+    private string _markEventButtonText = "Mark Event (Ctrl+Shift+M)";
     private bool _navAlertVisible;
     private string _navFloorBadgeText = "SAFE";
     private string _navGovBadgeText = "LOG";
@@ -141,6 +142,7 @@ public sealed class ShellViewModel : ObservableObject
     public int PollIntervalMs { get => _pollIntervalMs; set => SetProperty(ref _pollIntervalMs, value); }
     public int TrayBehaviorIndex { get => _trayBehaviorIndex; set => SetProperty(ref _trayBehaviorIndex, value); }
     public int EventMarkCount { get => _eventMarkCount; set => SetProperty(ref _eventMarkCount, value); }
+    public string MarkEventButtonText { get => _markEventButtonText; set => SetProperty(ref _markEventButtonText, value); }
     public bool NavAlertVisible { get => _navAlertVisible; set => SetProperty(ref _navAlertVisible, value); }
     public string NavFloorBadgeText { get => _navFloorBadgeText; set => SetProperty(ref _navFloorBadgeText, value); }
     public string NavGovBadgeText { get => _navGovBadgeText; set => SetProperty(ref _navGovBadgeText, value); }
@@ -344,7 +346,10 @@ public sealed class ShellViewModel : ObservableObject
         int govEntries = 0,
         bool hotkeyRegistered = true,
         int hotkeyErrorCode = 0,
-        IReadOnlyList<string>? recentMarks = null)
+        IReadOnlyList<string>? recentMarks = null,
+        string? hotkeyDisplayLabel = null,
+        string? hotkeyStatusMessage = null,
+        bool hotkeyEnabled = true)
     {
         IsAdmin = isAdmin;
         AdminBadgeText = isAdmin ? "ADMIN" : "READ-ONLY";
@@ -431,7 +436,13 @@ public sealed class ShellViewModel : ObservableObject
             govLogging, govPath, govEntries,
             snap.CompanionApps,
             hotkeyRegistered, hotkeyErrorCode,
-            recentMarks ?? []);
+            recentMarks ?? [],
+            hotkeyDisplayLabel,
+            hotkeyStatusMessage,
+            hotkeyEnabled);
+        MarkEventButtonText = hotkeyEnabled
+            ? $"Mark Event ({(string.IsNullOrWhiteSpace(hotkeyDisplayLabel) ? "Ctrl+Shift+M" : hotkeyDisplayLabel)})"
+            : "Mark Event";
         PowerBattery.UpdateFromPureState(
             snap, settings, isAdmin, isGovernorArmed, managingPlan,
             forceSyncCapInputs: forceSyncSafetyInputs);

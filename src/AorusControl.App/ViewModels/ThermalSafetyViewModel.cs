@@ -280,9 +280,22 @@ public sealed class ThermalSafetyViewModel : ObservableObject
             : (settings.FanReleaseLadder.Enabled ? "STANDBY (Enabled)" : "DISABLED");
 
         IsTestSessionActive = isTestSessionActive;
-        ActiveCutoffsText = isTestSessionActive
-            ? $"CPU {guard.CpuWarnC}/{guard.CpuCutoffC}°C · GPU {guard.GpuWarnC}/{guard.GpuCutoffC}°C · HS {guard.GpuHotspotCutoffC ?? 98}°C (NON-PERSISTED TEST-SESSION)"
-            : $"CPU {guard.CpuWarnC}/{guard.CpuCutoffC}°C · GPU {guard.GpuWarnC}/{guard.GpuCutoffC}°C · HS {guard.GpuHotspotCutoffC ?? 98}°C (persisted defaults)";
+        if (isTestSessionActive)
+        {
+            ActiveCutoffsText = $"TEST-SESSION: CPU {guard.CpuWarnC}/{guard.CpuCutoffC}°C · GPU {guard.GpuWarnC}/{guard.GpuCutoffC}°C · HS {guard.GpuHotspotCutoffC ?? 98}°C (non-persisted, overrides Armed & Unarmed)";
+        }
+        else if (guard.ActiveTier == ThermalGuardTier.Armed)
+        {
+            ActiveCutoffsText = $"ARMED: CPU {guard.CpuCutoffC}°C · GPU {guard.GpuCutoffC}°C · HS {guard.GpuHotspotCutoffC ?? 100}°C (PROVISIONAL) · Adv {guard.CpuWarnC}/{guard.GpuWarnC}°C";
+        }
+        else if (isArmed && state == GovernorState.SensorFault)
+        {
+            ActiveCutoffsText = $"ARMED → UNARMED FALLBACK (SensorFault): CPU {guard.CpuCutoffC}°C · GPU {guard.GpuCutoffC}°C · HS {guard.GpuHotspotCutoffC ?? 98}°C · Adv {guard.CpuWarnC}/{guard.GpuWarnC}°C";
+        }
+        else
+        {
+            ActiveCutoffsText = $"UNARMED: CPU {guard.CpuCutoffC}°C · GPU {guard.GpuCutoffC}°C · HS {guard.GpuHotspotCutoffC ?? 98}°C · Adv {guard.CpuWarnC}/{guard.GpuWarnC}°C";
+        }
 
         SimEnabled = simOverride.Enabled;
         if (!simOverride.Enabled)

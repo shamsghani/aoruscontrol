@@ -204,15 +204,18 @@ public sealed class NvmlReader : IDisposable
 
         try
         {
-            int rc = NvmlInitV2();
-            if (rc != NvmlSuccess)
+            if (!_initialized)
             {
-                _initError = $"nvmlInit_v2 failed (code {rc})";
-                return false;
+                int rcInit = NvmlInitV2();
+                if (rcInit != NvmlSuccess)
+                {
+                    _initError = $"nvmlInit_v2 failed (code {rcInit})";
+                    return false;
+                }
+                _initialized = true;
             }
 
-            _initialized = true;
-            rc = NvmlDeviceGetHandleByIndexV2(0, out _device);
+            int rc = NvmlDeviceGetHandleByIndexV2(0, out _device);
             if (rc != NvmlSuccess || _device == IntPtr.Zero)
             {
                 _initError = $"nvmlDeviceGetHandleByIndex_v2(0) failed (code {rc})";

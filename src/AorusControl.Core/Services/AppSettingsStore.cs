@@ -76,7 +76,7 @@ public static class AppSettingsStore
             {
                 try
                 {
-                    File.WriteAllBytes(tmp, bytes);
+                    WatchdogProtocol.WriteBytesDurable(tmp, bytes);
                     File.Move(tmp, target, overwrite: true);
                     savedPrimary = true;
                     break;
@@ -106,7 +106,7 @@ public static class AppSettingsStore
             {
                 try
                 {
-                    File.WriteAllBytes(bakTmp, bytes);
+                    WatchdogProtocol.WriteBytesDurable(bakTmp, bytes);
                     File.Move(bakTmp, bakPath, overwrite: true);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -120,6 +120,14 @@ public static class AppSettingsStore
             try { if (File.Exists(tmp)) File.Delete(tmp); } catch { /* best-effort */ }
             try { if (File.Exists(bakTmp)) File.Delete(bakTmp); } catch { /* best-effort */ }
         }
+    }
+
+    public static void SaveMarkEventHotkeyOnly(HotkeyBindingSettings binding, string? path = null)
+    {
+        ArgumentNullException.ThrowIfNull(binding);
+        string target = string.IsNullOrWhiteSpace(path) ? DefaultPath : path;
+        AppSettingsV2 existing = LoadV2(target);
+        SaveV2(existing with { MarkEventHotkey = binding }, target);
     }
 
     public static CpuCapConfig Load(string? path = null) => LoadV2(path).ToLegacyCpuCapConfig();

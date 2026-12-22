@@ -131,5 +131,7 @@ public sealed record TelemetrySnapshot
     public string? EventMark { get; init; }
     public GuardState GuardState { get; init; } = GuardState.Ok;
     public string GuardMessage { get; init; } = "OK";
+    public bool GovernorArmed { get; init; }
+    public string GuardTier { get; init; } = "Unarmed";
     public GovernorEvaluation? Governor { get; init; }
 }

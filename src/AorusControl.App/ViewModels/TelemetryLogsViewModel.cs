@@ -43,7 +43,11 @@ public sealed class TelemetryLogsViewModel : ObservableObject
 
     // 04.2 Marks & Full-CSV Analysis
     private bool _hotkeyRegistered = true;
+    private bool _hotkeyEnabled = true;
+    private bool _isCapturingHotkey;
+    private string _hotkeyDisplayLabel = "Ctrl+Shift+M";
     private string _hotkeyStatusText = "Ctrl+Shift+M: ACTIVE (works in fullscreen games)";
+    private string _hotkeyButtonLabel = "Change Hotkey";
     private string _markTagInput = "event";
     private bool _isAnalyzingCsv;
     private string _analysisProgressText = "Ready (runs in background — never stalls heartbeat)";
@@ -100,6 +104,18 @@ public sealed class TelemetryLogsViewModel : ObservableObject
     public bool AfterburnerRunning { get => _afterburnerRunning; set => SetProperty(ref _afterburnerRunning, value); }
 
     public bool HotkeyRegistered { get => _hotkeyRegistered; set => SetProperty(ref _hotkeyRegistered, value); }
+    public bool HotkeyEnabled { get => _hotkeyEnabled; set => SetProperty(ref _hotkeyEnabled, value); }
+    public bool IsCapturingHotkey
+    {
+        get => _isCapturingHotkey;
+        set
+        {
+            if (SetProperty(ref _isCapturingHotkey, value))
+                HotkeyButtonLabel = value ? "Press shortcut..." : "Change Hotkey";
+        }
+    }
+    public string HotkeyDisplayLabel { get => _hotkeyDisplayLabel; set => SetProperty(ref _hotkeyDisplayLabel, value); }
+    public string HotkeyButtonLabel { get => _hotkeyButtonLabel; set => SetProperty(ref _hotkeyButtonLabel, value); }
     public string HotkeyStatusText { get => _hotkeyStatusText; set => SetProperty(ref _hotkeyStatusText, value); }
     public string MarkTagInput { get => _markTagInput; set => SetProperty(ref _markTagInput, value); }
 
@@ -197,7 +213,10 @@ public sealed class TelemetryLogsViewModel : ObservableObject
         bool govLogging, string? govPath, int govEntries,
         CompanionAppsStatus? apps,
         bool hotkeyRegistered, int hotkeyErrorCode,
-        IReadOnlyList<string> recentMarks)
+        IReadOnlyList<string> recentMarks,
+        string? hotkeyDisplayLabel = null,
+        string? hotkeyStatusMessage = null,
+        bool hotkeyEnabled = true)
     {
         IsAdmin = isAdmin;
         CsvLogging = csvLogging;
@@ -218,9 +237,20 @@ public sealed class TelemetryLogsViewModel : ObservableObject
         AfterburnerBadgeText = AfterburnerRunning ? "RUNNING" : "CLOSED";
 
         HotkeyRegistered = hotkeyRegistered;
-        HotkeyStatusText = hotkeyRegistered
-            ? "Ctrl+Shift+M: ACTIVE (global hotkey ready for fullscreen games)"
-            : $"WARNING: Ctrl+Shift+M failed to register (Win32 error {hotkeyErrorCode}). Use the on-page Mark Event button.";
+        HotkeyEnabled = hotkeyEnabled;
+        HotkeyDisplayLabel = !string.IsNullOrWhiteSpace(hotkeyDisplayLabel) ? hotkeyDisplayLabel : "Ctrl+Shift+M";
+        if (!string.IsNullOrWhiteSpace(hotkeyStatusMessage))
+        {
+            HotkeyStatusText = hotkeyStatusMessage;
+        }
+        else if (!hotkeyEnabled)
+        {
+            HotkeyStatusText = "Global hotkey disabled (use the on-page Mark Event button).";
+        }
+        else
+        {
+            HotkeyStatusText = Win32HotkeyErrorDecoder.FormatFailure(HotkeyDisplayLabel, hotkeyRegistered ? 0 : hotkeyErrorCode);
+        }
 
         RecentMarks.Clear();
         foreach (string m in recentMarks) RecentMarks.Add(m);

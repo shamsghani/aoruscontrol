@@ -226,6 +226,20 @@ public sealed class HardwareReconciler : IDisposable
         _baselinesCaptured = true;
     }
 
+    public void RefreshPassiveBaselinesIfIdle(EcTelemetry realEc)
+    {
+        if (!realEc.IsAvailable || HasAnyOwnedOverride || PreservedExternalTurbo)
+            return;
+
+        BaselineFixedFanStatus = realEc.FixedFanStatus ?? 0;
+        BaselineAutoFanStatus = realEc.AutoFanStatus ?? 0;
+        BaselineStepFanStatus = realEc.StepFanStatus ?? 0;
+        BaselineNvThermalTarget = realEc.NvThermalTarget ?? 0;
+        BaselineDynamicBoostStatus = realEc.DynamicBoostStatus ?? 0;
+        _lastObservedFixedFanStatus = realEc.FixedFanStatus;
+        _baselinesCaptured = true;
+    }
+
     public WatchdogOwnershipSnapshot BuildOwnershipSnapshot(CpuFreqCapProfile? normalAcCaps = null, CpuFreqCapProfile? normalDcCaps = null) =>
         new(
             BaselineFixedFanStatus,

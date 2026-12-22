@@ -65,7 +65,7 @@ public static class WatchdogProtocol
             {
                 try
                 {
-                    File.WriteAllBytes(tmp, bytes);
+                    WriteBytesDurable(tmp, bytes);
                     File.Move(tmp, path, overwrite: true);
                     savedPrimary = true;
                     break;
@@ -95,7 +95,7 @@ public static class WatchdogProtocol
             {
                 try
                 {
-                    File.WriteAllBytes(bakTmp, bytes);
+                    WriteBytesDurable(bakTmp, bytes);
                     File.Move(bakTmp, bakPath, overwrite: true);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -197,6 +197,13 @@ public static class WatchdogProtocol
         }
 
         return stale;
+    }
+
+    public static void WriteBytesDurable(string path, byte[] bytes)
+    {
+        using var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough);
+        fs.Write(bytes, 0, bytes.Length);
+        fs.Flush(flushToDisk: true);
     }
 
     public static string ResolveHeartbeatFileName(string stateFileName)

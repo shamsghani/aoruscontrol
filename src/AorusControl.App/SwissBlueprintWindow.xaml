@@ -252,9 +252,9 @@
                                 Visibility="{Binding ToastVisible, Converter={StaticResource BoolToVis}}">
                             <TextBlock Text="{Binding ToastText}" Style="{StaticResource BpMonoText}" Foreground="#FFFFFF" FontSize="11" FontWeight="Bold" />
                         </Border>
-                        <Button Style="{StaticResource BpPrimaryButton}" Command="{Binding MarkEventCommand}" Margin="0,0,8,0" ToolTip="Global shortcut: Ctrl+Shift+M">
+                        <Button Style="{StaticResource BpPrimaryButton}" Command="{Binding MarkEventCommand}" Margin="0,0,8,0" ToolTip="{Binding TelemetryLogs.HotkeyStatusText}">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="Mark Event (Ctrl+Shift+M)" Foreground="#FFFFFF" FontFamily="Cascadia Mono, Consolas" FontSize="11" FontWeight="Bold" Margin="0,0,8,0" />
+                                <TextBlock Text="{Binding MarkEventButtonText}" Foreground="#FFFFFF" FontFamily="Cascadia Mono, Consolas" FontSize="11" FontWeight="Bold" Margin="0,0,8,0" />
                                 <Border Background="#FFFFFF" Padding="5,0">
                                     <TextBlock Text="{Binding EventMarkCount}" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpCobaltBrush}" FontSize="11" FontWeight="Bold" />
                                 </Border>

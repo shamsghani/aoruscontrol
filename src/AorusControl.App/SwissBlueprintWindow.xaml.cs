@@ -39,11 +39,6 @@ public partial class SwissBlueprintWindow : Window
 {
     private const int WmHotkey = 0x0312;
     private const int WmPowerBroadcast = 0x0218;
-    private const int HotkeyIdMarkEvent = 0xA002;
-    private const uint ModControl = 0x0002;
-    private const uint ModShift = 0x0004;
-    private const uint ModNoRepeat = 0x4000;
-    private const uint VkM = 0x4D;
     private const int PbtApmSuspend = 0x0004;
     private const int PbtApmResumeSuspend = 0x0007;
     private const int PbtApmPowerStatusChange = 0x000A;
@@ -84,7 +79,7 @@ public partial class SwissBlueprintWindow : Window
     private readonly bool _isPreviewMode;
     private HwndSource? _hwndSource;
     private IntPtr _powerNotifyHandle;
-    private bool _hotkeyRegistered;
+    private AorusControl.Core.Services.HotkeyRegistrationManager? _hotkeyManager;
     private bool _explicitExit;
     private bool _shownMinimizeHint;
     private bool _taskbarFlashing;
@@ -197,6 +192,8 @@ public partial class SwissBlueprintWindow : Window
         Loaded += (_, _) =>
         {
             RegisterWindowHooks();
+            TelemetryLogsPageView.HotkeyChangeRequested += ApplyNewHotkeyBinding;
+            TelemetryLogsPageView.HotkeyEnabledToggled += OnHotkeyEnabledToggled;
             _vm.PowerBattery.SetBasePlanOptions(_runtime.ListBasePlanNames(), _runtime.Coordinator.Settings.BasePlanName);
             _runtime.Start();
             _ = RunRefreshForensicsAsync();
@@ -294,7 +291,10 @@ public partial class SwissBlueprintWindow : Window
                 preview.GovEntries,
                 preview.HotkeyRegistered,
                 preview.HotkeyErrorCode,
-                preview.RecentMarks);
+                preview.RecentMarks,
+                preview.HotkeyDisplayLabel,
+                preview.HotkeyStatusMessage,
+                preview.HotkeyEnabled);
             if (!string.IsNullOrWhiteSpace(preview.ValidationError))
             {
                 _vm.ThermalSafety.CpuStepDownInput = "87";
@@ -351,7 +351,13 @@ public partial class SwissBlueprintWindow : Window
             _runtime.GovLogger.IsLogging, _runtime.GovLogger.FilePath, _runtime.GovLogger.EntryCount,
             snap.CompanionApps,
             _runtime.HotkeyRegistered, _runtime.HotkeyErrorCode,
-            _runtime.RecentEventMarks);
+            _runtime.RecentEventMarks,
+            _runtime.CurrentHotkeyBinding.DisplayLabel,
+            _runtime.HotkeyStatusMessage,
+            _runtime.CurrentHotkeyBinding.Enabled);
+        _vm.MarkEventButtonText = _runtime.CurrentHotkeyBinding.Enabled
+            ? $"Mark Event ({_runtime.CurrentHotkeyBinding.ChordLabel})"
+            : "Mark Event";
 
         _vm.PowerBattery.HasExternalPlanDrift = _runtime.HasExternalPlanDrift;
         _vm.PowerBattery.UpdateFromPureState(
@@ -381,13 +387,44 @@ public partial class SwissBlueprintWindow : Window
         if (_hwndSource != null)
         {
             _hwndSource.AddHook(WndProc);
-            _hotkeyRegistered = RegisterHotKey(helper.Handle, HotkeyIdMarkEvent, ModControl | ModShift | ModNoRepeat, VkM);
-            int err = _hotkeyRegistered ? 0 : Marshal.GetLastWin32Error();
-            _runtime?.SetHotkeyRegistrationStatus(_hotkeyRegistered, err);
+            IntPtr hwnd = helper.Handle;
+            _hotkeyManager = new AorusControl.Core.Services.HotkeyRegistrationManager(
+                (id, mods, vk) =>
+                {
+                    bool ok = RegisterHotKey(hwnd, id, mods, vk);
+                    return (ok, ok ? 0 : Marshal.GetLastWin32Error());
+                },
+                id => _ = UnregisterHotKey(hwnd, id));
+
+            if (_runtime != null)
+            {
+                AorusControl.Core.Services.HotkeyApplyResult res = _hotkeyManager.Apply(_runtime.CurrentHotkeyBinding);
+                _runtime.UpdateHotkeyStatus(res.ActiveBinding, res.Registered, res.Win32Error, res.StatusMessage);
+                _vm.MarkEventButtonText = res.ActiveBinding.Enabled ? $"Mark Event ({res.ActiveBinding.ChordLabel})" : "Mark Event";
+            }
 
             Guid acdc = AorusControl.Core.Hardware.WindowsPowerController.GuidAcDcPowerSource;
             _powerNotifyHandle = RegisterPowerSettingNotification(helper.Handle, ref acdc, 0);
         }
+    }
+
+    private void ApplyNewHotkeyBinding(HotkeyBindingSettings candidate)
+    {
+        if (_runtime == null || _hotkeyManager == null) return;
+        AorusControl.Core.Services.HotkeyApplyResult res = _hotkeyManager.Apply(candidate);
+        _runtime.UpdateHotkeyStatus(res.ActiveBinding, res.Registered, res.Win32Error, res.StatusMessage);
+        if (res.Success)
+        {
+            _runtime.PersistHotkeyBindingOnly(res.ActiveBinding);
+            ShowToast(res.ActiveBinding.Enabled ? $"Hotkey updated: {res.ActiveBinding.ChordLabel}" : "Global hotkey disabled.");
+        }
+        RefreshLogsHeaderNow();
+    }
+
+    private void OnHotkeyEnabledToggled(bool enabled)
+    {
+        if (_runtime == null) return;
+        ApplyNewHotkeyBinding(_runtime.CurrentHotkeyBinding with { Enabled = enabled });
     }
 
     private void RefreshLogsHeaderNow()
@@ -503,7 +540,7 @@ public partial class SwissBlueprintWindow : Window
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (msg == WmHotkey && wParam.ToInt32() == HotkeyIdMarkEvent)
+        if (msg == WmHotkey && _hotkeyManager != null && wParam.ToInt32() == _hotkeyManager.ActiveHotkeyId)
         {
             handled = true;
             Dispatcher.BeginInvoke(() => _runtime?.MarkEvent("hotkey"));
@@ -642,11 +679,7 @@ public partial class SwissBlueprintWindow : Window
             _ = UnregisterPowerSettingNotification(_powerNotifyHandle);
             _powerNotifyHandle = IntPtr.Zero;
         }
-        if (_hotkeyRegistered && _hwndSource != null)
-        {
-            _ = UnregisterHotKey(_hwndSource.Handle, HotkeyIdMarkEvent);
-            _hotkeyRegistered = false;
-        }
+        _hotkeyManager?.Unregister();
         _hwndSource?.RemoveHook(WndProc);
         _runtime?.Dispose();
         base.OnClosed(e);

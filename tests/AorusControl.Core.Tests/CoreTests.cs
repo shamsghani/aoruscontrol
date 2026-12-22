@@ -136,6 +136,13 @@ internal static class Program
         Run("HardwareReconciler_ClampHardSyncsNormalCapsNotClampedCapsToWatchdog", HardwareReconciler_ClampHardSyncsNormalCapsNotClampedCapsToWatchdog);
         Run("WatchdogProtocol_ResolveHeartbeatFileNameReplacesJsonWithTxt", WatchdogProtocol_ResolveHeartbeatFileNameReplacesJsonWithTxt);
         Run("CrashRecoveryInspector_InspectForensicsSeedsOldKp41OnFirstRun", CrashRecoveryInspector_InspectForensicsSeedsOldKp41OnFirstRun);
+        Run("ThermalGuardTierResolver_EnforcesTestSessionOverArmedOverUnarmedAndFaultFallback", ThermalGuardTierResolver_EnforcesTestSessionOverArmedOverUnarmedAndFaultFallback);
+        Run("ThermalGuard_TierChangeResetsDebouncePreservesLatchAndKeepsQuitWordingCutoffOnly", ThermalGuard_TierChangeResetsDebouncePreservesLatchAndKeepsQuitWordingCutoffOnly);
+        Run("CsvTelemetryLogger_AppendsGovArmedAndGuardTierTrailingColumns", CsvTelemetryLogger_AppendsGovArmedAndGuardTierTrailingColumns);
+        Run("HotkeyValidator_AndErrorDecoder_RejectUnsafeChordsAndDecode1409", HotkeyValidator_AndErrorDecoder_RejectUnsafeChordsAndDecode1409);
+        Run("HotkeyRegistrationManager_PingPongRollbackPreservesPreviousOn1409AndPersistsIsolated", HotkeyRegistrationManager_PingPongRollbackPreservesPreviousOn1409AndPersistsIsolated);
+        Run("TemperatureGovernor_NoHwinfoFanDutyCrossCheck_IgnoresZeroRpmSpinUpAndModeChanges", TemperatureGovernor_NoHwinfoFanDutyCrossCheck_IgnoresZeroRpmSpinUpAndModeChanges);
+        Run("AppSettingsV2_SanitizePreservesProvisionalFlagsAndPopulatesStage7aDefaultsOnLegacyJson", AppSettingsV2_SanitizePreservesProvisionalFlagsAndPopulatesStage7aDefaultsOnLegacyJson);
 
         Console.WriteLine();
         Console.WriteLine($"Tests complete: {_passed} passed, {_failed} failed.");
@@ -5248,6 +5255,350 @@ internal static class Program
         finally
         {
             try { Directory.Delete(dir, true); } catch { /* ignore */ }
+        }
+    }
+
+    private static void ThermalGuardTierResolver_EnforcesTestSessionOverArmedOverUnarmedAndFaultFallback()
+    {
+        var s = new ThermalGuardSettings();
+        var preset = new TestSessionAlarmPreset("Test 88/85/98", 84, 88, 81, 85, 98);
+
+        // Unarmed fallback
+        var unarmed = ThermalGuardTierResolver.Resolve(s, armedProtectionActive: false, activeTestPreset: null);
+        AssertEqual(ThermalGuardTier.Unarmed, unarmed.Tier);
+        AssertEqual(88, unarmed.CpuWarnC);
+        AssertEqual(92, unarmed.CpuCutoffC);
+        AssertEqual(82, unarmed.GpuWarnC);
+        AssertEqual(85, unarmed.GpuCutoffC);
+        AssertEqual<int?>(98, unarmed.GpuHotspotCutoffC);
+        AssertTrue(!unarmed.HotspotProvisional, "Unarmed hotspot should not be provisional");
+
+        // Armed (user locked: advisory stays 88/82; critical moves to 97/89/100* provisional)
+        var armed = ThermalGuardTierResolver.Resolve(s, armedProtectionActive: true, activeTestPreset: null);
+        AssertEqual(ThermalGuardTier.Armed, armed.Tier);
+        AssertEqual(88, armed.CpuWarnC, "Armed advisory CPU must stay 88C");
+        AssertEqual(97, armed.CpuCutoffC, "Armed critical CPU must be 97C");
+        AssertEqual(82, armed.GpuWarnC, "Armed advisory GPU must stay 82C");
+        AssertEqual(89, armed.GpuCutoffC, "Armed critical GPU must be 89C");
+        AssertEqual<int?>(100, armed.GpuHotspotCutoffC, "Armed hotspot must be 100C");
+        AssertTrue(armed.HotspotProvisional, "Armed hotspot must be flagged provisional");
+        AssertTrue(armed.TierLabel.Contains("100°C*", StringComparison.Ordinal), $"Armed label must mark hotspot provisional: {armed.TierLabel}");
+
+        // TestSession overrides Armed
+        var test = ThermalGuardTierResolver.Resolve(s, armedProtectionActive: true, activeTestPreset: preset);
+        AssertEqual(ThermalGuardTier.TestSession, test.Tier);
+        AssertEqual(88, test.CpuCutoffC);
+        AssertEqual(85, test.GpuCutoffC);
+        AssertEqual<int?>(98, test.GpuHotspotCutoffC);
+        AssertTrue(!test.HotspotProvisional, "Test-session preset is explicit");
+
+        // SensorFault / watchdog death fallback = armedProtectionActive: false -> Unarmed
+        var faultFallback = ThermalGuardTierResolver.Resolve(s, armedProtectionActive: false, activeTestPreset: null);
+        AssertEqual(ThermalGuardTier.Unarmed, faultFallback.Tier);
+        AssertEqual(92, faultFallback.CpuCutoffC);
+        AssertEqual(85, faultFallback.GpuCutoffC);
+    }
+
+    private static void ThermalGuard_TierChangeResetsDebouncePreservesLatchAndKeepsQuitWordingCutoffOnly()
+    {
+        var s = new ThermalGuardSettings();
+        var guard = new ThermalGuard { ConsecutiveSamplesRequired = 2 };
+        var unarmed = ThermalGuardTierResolver.Resolve(s, armedProtectionActive: false);
+        var armed = ThermalGuardTierResolver.Resolve(s, armedProtectionActive: true);
+        var test = ThermalGuardTierResolver.Resolve(s, armedProtectionActive: true, new TestSessionAlarmPreset("Test 88/85/98", 84, 88, 81, 85, 98));
+
+        // 1. Warning never contains QUIT GAME / STOP LOAD
+        guard.ApplyEffectiveConfig(armed);
+        var warn = guard.Evaluate(new EcTelemetry { IsAvailable = true, CpuTempC = 90, GpuTempC = 83 }, new GpuTelemetry { IsAvailable = true, TempC = 83 });
+        AssertEqual(GuardState.Warning, warn.State);
+        AssertTrue(!warn.Message.Contains("QUIT GAME", StringComparison.OrdinalIgnoreCase), "Warning must NOT contain QUIT GAME wording");
+        AssertTrue(!warn.Message.Contains("STOP LOAD", StringComparison.OrdinalIgnoreCase), "Warning must NOT contain STOP LOAD wording");
+
+        // 2. One sample at Unarmed cutoff (92C), then switch tier to Armed -> counter resets (does NOT combine with next sample!)
+        guard.ApplyEffectiveConfig(unarmed);
+        var s1 = guard.Evaluate(new EcTelemetry { IsAvailable = true, CpuTempC = 92, GpuTempC = 60 }, new GpuTelemetry { IsAvailable = true, TempC = 60 });
+        AssertEqual(GuardState.Warning, s1.State); // 1/2 consecutive
+        guard.ApplyEffectiveConfig(armed);
+        // Switch back to unarmed; consecutive counter must have been reset by tier transition
+        guard.ApplyEffectiveConfig(unarmed);
+        var s2 = guard.Evaluate(new EcTelemetry { IsAvailable = true, CpuTempC = 92, GpuTempC = 60 }, new GpuTelemetry { IsAvailable = true, TempC = 60 });
+        AssertEqual(GuardState.Warning, s2.State, "Tier change must reset consecutive debounce counter");
+
+        // 3. Second consecutive sample latches Cutoff with QUIT GAME / STOP LOAD
+        var cut = guard.Evaluate(new EcTelemetry { IsAvailable = true, CpuTempC = 92, GpuTempC = 60 }, new GpuTelemetry { IsAvailable = true, TempC = 60 });
+        AssertEqual(GuardState.Cutoff, cut.State);
+        AssertTrue(cut.Message.Contains("QUIT GAME / STOP LOAD NOW", StringComparison.Ordinal), "Cutoff must include QUIT GAME / STOP LOAD NOW");
+
+        // 4. Switching tier NEVER clears _cutoffLatched automatically
+        guard.ApplyEffectiveConfig(armed);
+        var stillLatchedArmed = guard.Evaluate(new EcTelemetry { IsAvailable = true, CpuTempC = 50, GpuTempC = 40 }, new GpuTelemetry { IsAvailable = true, TempC = 40 });
+        AssertEqual(GuardState.Cutoff, stillLatchedArmed.State, "Tier change must never clear latched cutoff");
+        AssertTrue(stillLatchedArmed.Message.Contains("[ARMED]", StringComparison.Ordinal), "Latched cutoff message tags active Armed tier");
+
+        guard.ApplyEffectiveConfig(test);
+        var stillLatchedTest = guard.Evaluate(new EcTelemetry { IsAvailable = true, CpuTempC = 50, GpuTempC = 40 }, new GpuTelemetry { IsAvailable = true, TempC = 40 });
+        AssertEqual(GuardState.Cutoff, stillLatchedTest.State, "Test-session transition must never clear latched cutoff");
+        AssertTrue(stillLatchedTest.Message.Contains("[TEST-SESSION]", StringComparison.Ordinal), "Latched cutoff message tags active Test-Session tier");
+
+        // Explicit ResetCutoff clears latch
+        guard.ResetCutoff();
+        var cleared = guard.Evaluate(new EcTelemetry { IsAvailable = true, CpuTempC = 50, GpuTempC = 40 }, new GpuTelemetry { IsAvailable = true, TempC = 40 });
+        AssertEqual(GuardState.Ok, cleared.State);
+    }
+
+    private static void CsvTelemetryLogger_AppendsGovArmedAndGuardTierTrailingColumns()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"aorus-csv-7a-{Guid.NewGuid():N}.csv");
+        try
+        {
+            using (var logger = new CsvTelemetryLogger())
+            {
+                logger.Start(tmp, trackSessionMarker: false);
+                logger.Write(new TelemetrySnapshot
+                {
+                    TimestampUtc = DateTime.UtcNow,
+                    TimestampLocal = DateTime.Now,
+                    Ec = new EcTelemetry { IsAvailable = true, CpuTempC = 65, GpuTempC = 58 },
+                    Gpu = new GpuTelemetry { IsAvailable = true, TempC = 57, PowerWatts = 45.0 },
+                    GuardState = GuardState.Ok,
+                    GuardMessage = "OK",
+                    GovernorArmed = true,
+                    GuardTier = ThermalGuardTier.Armed.ToString()
+                });
+            }
+
+            string[] lines = File.ReadAllLines(tmp);
+            AssertTrue(lines.Length == 2, $"Expected header + 1 data row, got {lines.Length}");
+            AssertTrue(lines[0].EndsWith(",hwinfo_gpu_mem_junc_c,gov_armed,guard_tier", StringComparison.Ordinal),
+                $"Trailing CSV header mismatch: {lines[0]}");
+            string[] cols = lines[1].Split(',');
+            AssertEqual("1", cols[^2], "gov_armed should be 1 when GovernorArmed=true");
+            AssertEqual("Armed", cols[^1], "guard_tier should be Armed");
+
+            // Ensure SessionAnalyzer still parses the new CSV cleanly without breaking
+            SessionSummaryReport rep = SessionAnalyzer.AnalyzeCsv(tmp);
+            AssertEqual(1, rep.RowCount);
+            AssertEqual(65.0, rep.EcCpuTempC.Max);
+        }
+        finally
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { /* ignore */ }
+        }
+    }
+
+    private static void HotkeyValidator_AndErrorDecoder_RejectUnsafeChordsAndDecode1409()
+    {
+        // Reject 0 modifiers
+        AssertTrue(!HotkeyValidator.Validate(new HotkeyBindingSettings { Ctrl = false, Shift = false, Alt = false, Win = false, VirtualKey = 'M' }).IsValid, "0 modifiers rejected");
+        // Reject Shift-only alphanumeric
+        var shiftOnly = HotkeyValidator.Validate(new HotkeyBindingSettings { Ctrl = false, Shift = true, Alt = false, Win = false, VirtualKey = 'M' });
+        AssertTrue(!shiftOnly.IsValid && (shiftOnly.ErrorMessage?.Contains("Shift-only", StringComparison.OrdinalIgnoreCase) ?? false), "Shift+M rejected");
+        AssertTrue(!HotkeyValidator.Validate(new HotkeyBindingSettings { Ctrl = false, Shift = true, Alt = false, Win = false, VirtualKey = '5' }).IsValid, "Shift+5 rejected");
+        // Reject modifier as VK
+        AssertTrue(!HotkeyValidator.Validate(new HotkeyBindingSettings { Ctrl = true, Shift = false, VirtualKey = 0x10 }).IsValid, "Shift as VK rejected");
+        // Reject F12
+        AssertTrue(!HotkeyValidator.Validate(new HotkeyBindingSettings { Ctrl = true, Shift = true, VirtualKey = HotkeyValidator.VkF12 }).IsValid, "F12 rejected");
+        // Reject reserved OS chords
+        AssertTrue(!HotkeyValidator.Validate(new HotkeyBindingSettings { Ctrl = true, Alt = true, Shift = false, Win = false, VirtualKey = HotkeyValidator.VkDelete }).IsValid, "Ctrl+Alt+Del rejected");
+        AssertTrue(!HotkeyValidator.Validate(new HotkeyBindingSettings { Ctrl = false, Alt = true, Shift = false, Win = false, VirtualKey = HotkeyValidator.VkTab }).IsValid, "Alt+Tab rejected");
+        AssertTrue(!HotkeyValidator.Validate(new HotkeyBindingSettings { Ctrl = false, Alt = true, Shift = false, Win = false, VirtualKey = HotkeyValidator.VkF4 }).IsValid, "Alt+F4 rejected");
+        AssertTrue(!HotkeyValidator.Validate(new HotkeyBindingSettings { Ctrl = false, Alt = false, Shift = false, Win = true, VirtualKey = 'L' }).IsValid, "Win+L rejected");
+        // Accept valid chords + Disabled bypass
+        AssertTrue(HotkeyValidator.Validate(HotkeyBindingSettings.CreateDefault()).IsValid, "Ctrl+Shift+M accepted");
+        AssertTrue(HotkeyValidator.Validate(new HotkeyBindingSettings { Ctrl = false, Shift = true, VirtualKey = HotkeyValidator.VkF1 + 8 }).IsValid, "Shift+F9 accepted");
+        AssertTrue(HotkeyValidator.Validate(new HotkeyBindingSettings { Enabled = false, Ctrl = false, Shift = false, VirtualKey = 'M' }).IsValid, "Disabled bypasses chord rules");
+
+        // Error decoding
+        string msg1409 = Win32HotkeyErrorDecoder.FormatFailure("Ctrl+Shift+M", 1409);
+        AssertTrue(msg1409.Contains("1409", StringComparison.Ordinal) && msg1409.Contains("another application", StringComparison.OrdinalIgnoreCase), "1409 names conflict cause");
+        string msgOk = Win32HotkeyErrorDecoder.FormatFailure("Ctrl+Shift+M", 0);
+        AssertTrue(msgOk.Contains("ACTIVE", StringComparison.Ordinal), "0 formats ACTIVE");
+    }
+
+    private static void HotkeyRegistrationManager_PingPongRollbackPreservesPreviousOn1409AndPersistsIsolated()
+    {
+        var registered = new Dictionary<int, (uint Mods, uint Vk)>();
+        var events = new List<string>();
+        uint failVk = 0;
+
+        var mgr = new HotkeyRegistrationManager(
+            (id, mods, vk) =>
+            {
+                events.Add($"REG:{id}:0x{vk:X2}");
+                if (vk == failVk) return (false, 1409);
+                registered[id] = (mods, vk);
+                return (true, 0);
+            },
+            id =>
+            {
+                events.Add($"UNREG:{id}");
+                registered.Remove(id);
+            });
+
+        // 1. Register default Ctrl+Shift+M on SecondaryId (first flip from PrimaryId)
+        var r1 = mgr.Apply(HotkeyBindingSettings.CreateDefault());
+        AssertTrue(r1.Success && r1.Registered, "Initial register succeeds");
+        int firstId = mgr.ActiveHotkeyId;
+        AssertEqual(1, registered.Count);
+
+        // 2. Attempt Ctrl+Shift+K which collides (1409) -> previous hotkey MUST remain registered with zero unregister!
+        failVk = 'K';
+        int eventsBefore = events.Count;
+        var rFail = mgr.Apply(new HotkeyBindingSettings { Ctrl = true, Shift = true, VirtualKey = 'K' });
+        AssertTrue(!rFail.Success && rFail.Registered, "Previous binding stays registered on 1409");
+        AssertEqual(1409, rFail.Win32Error);
+        AssertEqual(firstId, mgr.ActiveHotkeyId);
+        AssertEqual((uint)'M', mgr.ActiveBinding.VirtualKey);
+        AssertTrue(rFail.StatusMessage.Contains("Keeping previous shortcut Ctrl+Shift+M", StringComparison.Ordinal), "Message notes rollback");
+        AssertTrue(!events.Skip(eventsBefore).Any(e => e.StartsWith("UNREG:", StringComparison.Ordinal)), "Must NOT unregister old hotkey when new fails");
+
+        // 3. Register Ctrl+Alt+F9 -> registers new ID BEFORE unregistering old ID (zero-gap ping-pong)
+        failVk = 0;
+        eventsBefore = events.Count;
+        var r2 = mgr.Apply(new HotkeyBindingSettings { Ctrl = true, Alt = true, Shift = false, VirtualKey = HotkeyValidator.VkF1 + 8 });
+        AssertTrue(r2.Success && r2.Registered, "New chord succeeds");
+        AssertTrue(mgr.ActiveHotkeyId != firstId, "Ping-pong switches active ID");
+        AssertEqual(1, registered.Count);
+        var slice = events.Skip(eventsBefore).ToList();
+        AssertTrue(slice[0].StartsWith("REG:", StringComparison.Ordinal) && slice[1].StartsWith("UNREG:", StringComparison.Ordinal),
+            "Must register new chord BEFORE unregistering old chord");
+
+        // 4. Disable unregisters active chord cleanly
+        var rDis = mgr.Apply(new HotkeyBindingSettings { Enabled = false });
+        AssertTrue(rDis.Success && !rDis.Registered && registered.Count == 0, "Disable unregisters cleanly");
+
+        // 5. Disk-isolated hotkey save must NOT overwrite other fields on disk (e.g. SelectedPowerProfile)
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"aorus-hk-iso-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            string settingsPath = Path.Combine(tmpDir, "aorus-settings.json");
+            var disk = AppSettingsV2.CreateDefault() with { SelectedPowerProfile = PowerProfileId.Balanced, FixedFanDuty = 175 };
+            AppSettingsStore.SaveV2(disk, settingsPath);
+
+            var customHk = new HotkeyBindingSettings { Enabled = true, Ctrl = true, Alt = true, Shift = false, VirtualKey = 'J' };
+            AppSettingsStore.SaveMarkEventHotkeyOnly(customHk, settingsPath);
+
+            AppSettingsV2 reloaded = AppSettingsStore.LoadV2(settingsPath);
+            AssertEqual(PowerProfileId.Balanced, reloaded.SelectedPowerProfile, "Isolated save must not clobber SelectedPowerProfile");
+            AssertEqual(175, reloaded.FixedFanDuty, "Isolated save must not clobber FixedFanDuty");
+            AssertEqual("Ctrl+Alt+J", reloaded.MarkEventHotkey.ChordLabel);
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, true); } catch { /* ignore */ }
+        }
+    }
+
+    private static void TemperatureGovernor_NoHwinfoFanDutyCrossCheck_IgnoresZeroRpmSpinUpAndModeChanges()
+    {
+        var t0 = new DateTime(2026, 12, 22, 12, 0, 0, DateTimeKind.Utc);
+
+        // Case A: 0-RPM idle fan spin-up (duty 0 -> 68 while CPU steady at 50C, GPU steady at 42C) -> MUST NOT fault
+        var gSpin = new TemperatureGovernor();
+        for (int s = 0; s <= 35; s++)
+        {
+            int duty = s < 5 ? 0 : 68;
+            var ev = gSpin.Evaluate(
+                t0.AddSeconds(s),
+                new EcTelemetry { IsAvailable = true, CpuTempC = 50, GpuTempC = 42, CpuFanDutyRaw = duty, GpuFanDutyRaw = duty, AutoFanStatus = 0, FixedFanStatus = 0, StepFanStatus = 0, NvThermalTarget = 0 },
+                new GpuTelemetry { IsAvailable = true, TempC = 42, PowerWatts = 5.0 },
+                onAcPower: true,
+                hwinfo: null);
+            AssertTrue(ev.State != GovernorState.SensorFault, $"0-RPM spin-up must NOT fault at s={s}: {ev.Reason}");
+        }
+
+        // Case B: Turbo/Whisper/AiBoost/AC flag transition resets duty baseline -> MUST NOT fault
+        var gMode = new TemperatureGovernor();
+        for (int s = 0; s <= 25; s++)
+        {
+            bool afterFlip = s >= 8;
+            int duty = afterFlip ? 140 : 80;
+            var ev = gMode.Evaluate(
+                t0.AddSeconds(s),
+                new EcTelemetry { IsAvailable = true, CpuTempC = 60, GpuTempC = 44, CpuFanDutyRaw = duty, GpuFanDutyRaw = duty, TurboMode = afterFlip ? 1 : 0 },
+                new GpuTelemetry { IsAvailable = true, TempC = 44, PowerWatts = 6.0 },
+                onAcPower: true,
+                hwinfo: null);
+            AssertTrue(ev.State != GovernorState.SensorFault, $"Turbo flag toggle must NOT fault at s={s}: {ev.Reason}");
+        }
+
+        // Case C: Genuine decoupled fan ramp (duty 80 -> 130 while CPU stuck at 62C, mode stable) -> faults, then auto-recovers & resets baseline
+        var gReal = new TemperatureGovernor();
+        bool faulted = false;
+        for (int s = 0; s <= 30; s++)
+        {
+            int duty = 80 + Math.Min(50, s * 2);
+            var ev = gReal.Evaluate(
+                t0.AddSeconds(s),
+                new EcTelemetry { IsAvailable = true, CpuTempC = 62, GpuTempC = 45, CpuFanDutyRaw = duty, GpuFanDutyRaw = duty, AutoFanStatus = 0, FixedFanStatus = 0, StepFanStatus = 0, NvThermalTarget = 0 },
+                new GpuTelemetry { IsAvailable = true, TempC = 45, PowerWatts = 6.0 },
+                onAcPower: true,
+                hwinfo: null);
+            if (ev.State == GovernorState.SensorFault) faulted = true;
+        }
+        AssertTrue(faulted, "Genuine decoupled fan ramp (duty 80->130) must trigger SensorFault");
+
+        // Auto-recovery on CPU movement must clear stale duty tracking without immediately re-faulting
+        var rec1 = gReal.Evaluate(
+            t0.AddSeconds(31),
+            new EcTelemetry { IsAvailable = true, CpuTempC = 66, GpuTempC = 45, CpuFanDutyRaw = 130, GpuFanDutyRaw = 130 },
+            new GpuTelemetry { IsAvailable = true, TempC = 45, PowerWatts = 6.0 },
+            onAcPower: true,
+            hwinfo: null);
+        AssertTrue(rec1.State != GovernorState.SensorFault, $"SensorFault should auto-recover on CPU delta: {rec1.Reason}");
+    }
+
+    private static void AppSettingsV2_SanitizePreservesProvisionalFlagsAndPopulatesStage7aDefaultsOnLegacyJson()
+    {
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"aorus-7a-legacy-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            // Minimal legacy SchemaVersion 2 JSON missing MarkEventHotkey and Armed* ThermalGuard fields
+            // and with AcCpuCapsProvisional / BatteryCapsProvisional explicitly false (simulating older serialized file)
+            string json = """
+            {
+              "SchemaVersion": 2,
+              "SelectedPowerProfile": "Cool",
+              "PowerProfiles": {
+                "Cool": {
+                  "Id": "Cool",
+                  "DisplayName": "Cool",
+                  "AcCpuCaps": { "ProcFreqMaxMHz": 2400, "ProcFreqMax1MHz": 3000 },
+                  "BatteryCpuCaps": { "ProcFreqMaxMHz": 2000, "ProcFreqMax1MHz": 2400 },
+                  "GpuMaxClockMHz": 1800,
+                  "AcCpuCapsProvisional": false,
+                  "BatteryCapsProvisional": false
+                }
+              },
+              "ThermalGuard": {
+                "CpuWarnC": 88,
+                "CpuCutoffC": 92,
+                "GpuWarnC": 82,
+                "GpuCutoffC": 85,
+                "GpuHotspotCutoffC": 98
+              }
+            }
+            """;
+            string path = Path.Combine(tmpDir, "aorus-settings.json");
+            File.WriteAllText(path, json);
+
+            AppSettingsV2 loaded = AppSettingsStore.LoadV2(path);
+            AssertTrue(loaded.PowerProfiles[PowerProfileId.Cool].AcCpuCapsProvisional, "Sanitize must preserve Cool AcCpuCapsProvisional=true");
+            AssertTrue(loaded.PowerProfiles[PowerProfileId.Cool].BatteryCapsProvisional, "Sanitize must preserve Cool BatteryCapsProvisional=true");
+            AssertEqual(88, loaded.ThermalGuard.ArmedCpuWarnC);
+            AssertEqual(97, loaded.ThermalGuard.ArmedCpuCutoffC);
+            AssertEqual(82, loaded.ThermalGuard.ArmedGpuWarnC);
+            AssertEqual(89, loaded.ThermalGuard.ArmedGpuCutoffC);
+            AssertEqual<int?>(100, loaded.ThermalGuard.ArmedGpuHotspotCutoffC);
+            AssertTrue(loaded.ThermalGuard.ArmedGpuHotspotProvisional, "ArmedGpuHotspotProvisional defaults true");
+            AssertEqual("Ctrl+Shift+M", loaded.MarkEventHotkey.ChordLabel);
+            AssertTrue(loaded.MarkEventHotkey.Enabled, "MarkEventHotkey defaults enabled");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, true); } catch { /* ignore */ }
         }
     }
 }

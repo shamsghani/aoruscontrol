@@ -315,7 +315,7 @@
                         <Button Content="Exit Test Mode" Style="{StaticResource BpPrimaryButton}" Command="{Binding DeactivateTestSessionCommand}"
                                 Visibility="{Binding IsTestSessionActive, Converter={StaticResource BoolToVis}}" Padding="7,3" FontSize="9.5" Margin="0,0,0,4" />
                     </WrapPanel>
-                    <TextBlock Text="Always expires on app exit. Persisted defaults (92/85/98°C) unchanged pending tiered-alert approval."
+                    <TextBlock Text="Tiered policy: Unarmed 92/85/98°C · Armed 97/89/100°C* (*HS provisional) · Advisory kept at 88/82°C. Test-Session overrides both and expires on exit."
                                Style="{StaticResource BpUiText}" FontSize="9" Foreground="{StaticResource BpInkMutedBrush}" TextWrapping="Wrap" Margin="0,4,0,0" />
                 </StackPanel>
             </Border>

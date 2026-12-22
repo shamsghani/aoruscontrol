@@ -172,7 +172,7 @@
                                 </Style.Triggers>
                             </Style>
                         </Border.Style>
-                        <TextBlock Text="{Binding HotkeyStatusText}" FontSize="9.5" FontWeight="Bold" TextWrapping="Wrap">
+                        <TextBlock Text="{Binding HotkeyStatusText}" FontSize="9" FontWeight="Bold" TextWrapping="Wrap">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock" BasedOn="{StaticResource BpMonoText}">
                                     <Setter Property="Foreground" Value="{StaticResource BpOkBrush}" />
@@ -185,6 +185,14 @@
                             </TextBlock.Style>
                         </TextBlock>
                     </Border>
+                    <DockPanel Margin="0,0,0,5">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button x:Name="ChangeHotkeyBtn" Content="{Binding HotkeyButtonLabel}" Style="{StaticResource BpSecondaryButton}" Click="ChangeHotkeyBtn_Click" Padding="6,2" FontSize="9" Margin="0,0,4,0" />
+                            <Button Content="Reset Ctrl+Shift+M" Style="{StaticResource BpSecondaryButton}" Click="ResetHotkeyBtn_Click" Padding="6,2" FontSize="9" />
+                        </StackPanel>
+                        <CheckBox x:Name="HotkeyEnabledCheck" Content="Global Hotkey" IsChecked="{Binding HotkeyEnabled, Mode=OneWay}" Click="HotkeyEnabledCheck_Click"
+                                  FontFamily="Cascadia Mono, Consolas" FontSize="9" VerticalAlignment="Center" />
+                    </DockPanel>
                     <DockPanel Margin="0,0,0,6">
                         <Button DockPanel.Dock="Right" Content="Mark Event" Style="{StaticResource BpPrimaryButton}" Command="{Binding MarkEventWithTagCommand}" Padding="9,4" FontSize="10" Margin="6,0,0,0" />
                         <TextBox Text="{Binding MarkTagInput, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource BpInputBox}" Padding="5,3" FontSize="10.5" />

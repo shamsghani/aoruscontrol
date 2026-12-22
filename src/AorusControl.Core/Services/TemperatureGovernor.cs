@@ -75,7 +75,7 @@ public sealed class TemperatureGovernor
     private DateTime? _hwinfoDivergentSinceUtc;
     private FlatWindowTrackers _cpuFlatTrackers;
     private FlatWindowTrackers _gpuFlatTrackers;
-    private (int? Auto, int? Fixed, int? Step, int? NvTgt)? _lastEcModeTuple;
+    private (int? Auto, int? Fixed, int? Step, int? NvTgt, int? Turbo, int? Whisper, int? AiBoost, bool? OnAc)? _lastEcModeTuple;
     private DateTime? _lastEcModeChangeUtc;
     private int? _cpuFlatMinDuty;
     private int? _cpuFlatLastDuty;
@@ -185,7 +185,7 @@ public sealed class TemperatureGovernor
         ChannelTrend gpuTrend = ComputeTrend(_gpuSamples, nowUtc, rawGpu);
 
         // 1. Sensor health checks (missing or stuck reads)
-        string? detectedFault = CheckSensorFault(nowUtc, ec, rawCpu, rawGpu, ecGpu, nvmlGpu, safeGpuPowerW, gpuAsleep, hwinfo);
+        string? detectedFault = CheckSensorFault(nowUtc, ec, rawCpu, rawGpu, ecGpu, nvmlGpu, safeGpuPowerW, gpuAsleep, hwinfo, onAcPower);
         if (detectedFault != null)
         {
             State = GovernorState.SensorFault;
@@ -257,6 +257,10 @@ public sealed class TemperatureGovernor
             _hwinfoDivergentSinceUtc = null;
             _cpuFlatTrackers.Reset();
             _gpuFlatTrackers.Reset();
+            _lastEcModeTuple = null;
+            _lastEcModeChangeUtc = null;
+            _cpuFlatMinDuty = null;
+            _cpuFlatLastDuty = null;
             _cpuSamples.Clear();
             _gpuSamples.Clear();
             if (rawCpu.HasValue)
@@ -526,7 +530,8 @@ public sealed class TemperatureGovernor
         int? nvmlGpu,
         double? gpuPowerW,
         bool gpuAsleep,
-        HwinfoTelemetry? hwinfo)
+        HwinfoTelemetry? hwinfo,
+        bool? onAcPower)
     {
         if (!rawCpu.HasValue)
         {
@@ -577,7 +582,7 @@ public sealed class TemperatureGovernor
         _cpuFlatTrackers.NvmlGpuTemp.Update(nvmlGpu);
         _cpuFlatTrackers.GpuPower.Update(gpuPowerW);
 
-        var curModeTuple = (ec.AutoFanStatus, ec.FixedFanStatus, ec.StepFanStatus, ec.NvThermalTarget);
+        var curModeTuple = (ec.AutoFanStatus, ec.FixedFanStatus, ec.StepFanStatus, ec.NvThermalTarget, ec.TurboMode, ec.WhisperMode, ec.AiBoostStatus, onAcPower);
         if (_lastEcModeTuple.HasValue && _lastEcModeTuple.Value != curModeTuple)
         {
             _lastEcModeChangeUtc = nowUtc;
@@ -674,7 +679,8 @@ public sealed class TemperatureGovernor
                     (rawGpu ?? 0) < Config.StuckFanDutyMaxGpuTempC &&
                     Math.Max(_cpuFlatTrackers.NvmlGpuTemp.Swing, _cpuFlatTrackers.EcGpuTemp.Swing) < Config.StuckIndependentTempDeltaC &&
                     _cpuFlatTrackers.GpuPower.Swing < Config.StuckIndependentPowerDeltaW);
-                if (gpuDecoupled && dutyRise >= Config.StuckFanDutyRiseDelta)
+                bool isIdleZeroRpmSpinUp = _cpuFlatMinDuty.Value == 0 && _cpuFlatLastDuty.Value <= 75;
+                if (gpuDecoupled && !isIdleZeroRpmSpinUp && _cpuFlatLastDuty.Value >= 95 && dutyRise >= Config.StuckFanDutyRiseDelta)
                 {
                     return $"CPU temp stuck at {rawCpu.Value}C for {cpuStuckSec:F0}s while EC fan duty rose +{dutyRise} raw (GPU decoupled)";
                 }

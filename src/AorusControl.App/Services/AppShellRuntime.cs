@@ -45,6 +45,8 @@ public sealed class AppShellRuntime : IDisposable
     private Dispatcher? _uiDispatcher;
     private bool _hotkeyRegistered = true;
     private int _hotkeyErrorCode;
+    private HotkeyBindingSettings _currentHotkeyBinding = HotkeyBindingSettings.CreateDefault();
+    private string? _hotkeyStatusMessage;
     private readonly CsvTelemetryLogger _csvLogger = new();
     private readonly GovernorDecisionLogger _govLogger = new();
     private readonly TrayManager _trayManager = new();
@@ -108,6 +110,10 @@ public sealed class AppShellRuntime : IDisposable
     public string LogsDirectory => GetLogsDirectory();
     public bool HotkeyRegistered => _hotkeyRegistered;
     public int HotkeyErrorCode => _hotkeyErrorCode;
+    public HotkeyBindingSettings CurrentHotkeyBinding => _currentHotkeyBinding;
+    public string? HotkeyStatusMessage => _hotkeyStatusMessage;
+    public EffectiveThermalGuardConfig EffectiveGuardConfig { get; private set; } = ThermalGuardTierResolver.Resolve(new ThermalGuardSettings(), armedProtectionActive: false);
+    public bool ArmedProtectionActive { get; private set; }
     public IReadOnlyList<string> RecentEventMarks => _recentEventMarks;
     public LogFolderStats? LastLogStats { get; private set; }
     public ForensicsSnapshot? LastForensics { get; private set; }
@@ -217,13 +223,9 @@ public sealed class AppShellRuntime : IDisposable
             testBeforeWriteHook);
 
         AppSettingsV2 settings = AppSettingsStore.LoadV2();
-        _thermalGuard.CpuWarnC = settings.ThermalGuard.CpuWarnC;
-        _thermalGuard.CpuCutoffC = settings.ThermalGuard.CpuCutoffC;
-        _thermalGuard.GpuWarnC = settings.ThermalGuard.GpuWarnC;
-        _thermalGuard.GpuCutoffC = settings.ThermalGuard.GpuCutoffC;
-        _thermalGuard.GpuHotspotCutoffC = settings.ThermalGuard.GpuHotspotCutoffC ?? 98;
-
+        _currentHotkeyBinding = settings.MarkEventHotkey;
         Coordinator = new AppCoordinator(settings, reconciler, watchdog, wdStatePath);
+        SyncThermalGuardTier();
         _watchdogHeartbeatTimer = new System.Threading.Timer(_ => TouchWatchdogHeartbeat(), null, 500, 500);
 
         _pollTimer.Interval = TimeSpan.FromMilliseconds(1000);
@@ -343,12 +345,45 @@ public sealed class AppShellRuntime : IDisposable
         ToastRaised?.Invoke($"Marked event #{_eventMarkCount}: {clean}");
     }
 
+    public void UpdateHotkeyStatus(HotkeyBindingSettings binding, bool registered, int win32Error, string statusMessage)
+    {
+        _currentHotkeyBinding = binding;
+        _hotkeyRegistered = registered;
+        _hotkeyErrorCode = win32Error;
+        _hotkeyStatusMessage = statusMessage;
+        if (binding.Enabled && !registered)
+            ToastRaised?.Invoke(statusMessage);
+    }
+
+    public void PersistHotkeyBindingOnly(HotkeyBindingSettings binding)
+    {
+        AppSettingsStore.SaveMarkEventHotkeyOnly(binding);
+        Coordinator.UpdateSettings(Coordinator.Settings with { MarkEventHotkey = binding }, persist: false);
+        _currentHotkeyBinding = binding;
+        _govLogger.WriteExecutionNote($"[HOTKEY] Persisted MarkEventHotkey -> {binding.DisplayLabel} (isolated disk save)");
+    }
+
+    public void SyncThermalGuardTier(GovernorState? evalState = null, bool watchdogDied = false, string? watchdogStartErr = null)
+    {
+        GovernorState effState = evalState ?? Coordinator.Governor.State;
+        ArmedProtectionActive = Coordinator.IsGovernorArmed &&
+                                effState != GovernorState.SensorFault &&
+                                !watchdogDied &&
+                                string.IsNullOrEmpty(watchdogStartErr);
+        EffectiveGuardConfig = ThermalGuardTierResolver.Resolve(
+            Coordinator.Settings.ThermalGuard,
+            ArmedProtectionActive,
+            _testSession.IsActive ? _testSession.ActivePreset : null);
+        _thermalGuard.ApplyEffectiveConfig(EffectiveGuardConfig);
+    }
+
     public void SetHotkeyRegistrationStatus(bool registered, int win32Error)
     {
         _hotkeyRegistered = registered;
         _hotkeyErrorCode = win32Error;
+        _hotkeyStatusMessage = Win32HotkeyErrorDecoder.FormatFailure(_currentHotkeyBinding.ChordLabel, registered ? 0 : win32Error);
         if (!registered)
-            ToastRaised?.Invoke($"Global hotkey Ctrl+Shift+M unavailable (Win32 error {win32Error}). Use on-page Mark Event button.");
+            ToastRaised?.Invoke(_hotkeyStatusMessage);
     }
 
     public void ToggleCsvLogging()
@@ -837,6 +872,7 @@ public sealed class AppShellRuntime : IDisposable
         _govAlertWarningText = null;
         RestoreManagedPowerPlan();
         RestorePausedAutoPowerPlan();
+        SyncThermalGuardTier();
         PollOnce();
         ToastRaised?.Invoke("All overrides released — restored baseline state.");
     }
@@ -865,6 +901,7 @@ public sealed class AppShellRuntime : IDisposable
     public void ActivateTestSessionMode(TestSessionAlarmPreset preset)
     {
         _testSession.Activate(_thermalGuard, Coordinator.Settings.ThermalGuard, preset);
+        SyncThermalGuardTier();
         _govLogger.WriteExecutionNote($"[TEST_SESSION_MODE] Activated non-persisted preset {preset.Name} (expires on exit)");
         PollOnce();
         ToastRaised?.Invoke($"Test-Session Mode ON: {preset.Name} (non-persisted; expires on exit).");
@@ -874,9 +911,10 @@ public sealed class AppShellRuntime : IDisposable
     {
         if (!_testSession.IsActive) return;
         _testSession.Deactivate(_thermalGuard);
-        _govLogger.WriteExecutionNote("[TEST_SESSION_MODE] Expired — restored persisted baseline cutoffs.");
+        SyncThermalGuardTier();
+        _govLogger.WriteExecutionNote("[TEST_SESSION_MODE] Expired — restored tiered baseline cutoffs.");
         PollOnce();
-        ToastRaised?.Invoke("Test-Session Mode ended — baseline cutoffs restored.");
+        ToastRaised?.Invoke("Test-Session Mode ended — tiered cutoffs restored.");
     }
 
     public bool ApplyGovernorThresholdsAtomic(
@@ -1062,8 +1100,9 @@ public sealed class AppShellRuntime : IDisposable
         }
 
         _govAlertWarningText = null;
+        SyncThermalGuardTier();
         _govLogger.WriteModeChange(armed: true);
-        _govLogger.WriteExecutionNote($"Governor Actions ARMED (Watchdog PID={Coordinator.Watchdog.ProcessId} live, ManagedPlan={_managedPowerPlanGuid})");
+        _govLogger.WriteExecutionNote($"Governor Actions ARMED (Watchdog PID={Coordinator.Watchdog.ProcessId} live, ManagedPlan={_managedPowerPlanGuid}, GuardTier={EffectiveGuardConfig.TierLabel})");
         return true;
     }
 
@@ -1074,6 +1113,7 @@ public sealed class AppShellRuntime : IDisposable
         LogAuditNotes(res);
         _govLogger.WriteModeChange(armed: false);
         _govAlertWarningText = null;
+        SyncThermalGuardTier();
 
         if (!_preArmAutoReclaimState && Coordinator.Settings.AutoReclaimExternalPlan)
             Coordinator.UpdateSettings(Coordinator.Settings with { AutoReclaimExternalPlan = false }, persist: false);
@@ -1122,11 +1162,15 @@ public sealed class AppShellRuntime : IDisposable
             bool onAc = power.OnAcPower ?? true;
             LastAcDrainState = _acDrainTracker.Update(nowUtc, power.OnAcPower, power.BatteryRateWatts, power.BatteryRemainingMWh);
 
-            var (guardState, guardMsg) = _thermalGuard.Evaluate(ec, gpu, hwinfo);
             var (govEc, govGpu, govHwinfo) = _simOverride.ApplyForGovernor(ec, gpu, hwinfo, _simOverride.Enabled ? _simTickCount++ : 0);
 
             CoordinatorTickResult tickRes = Coordinator.Tick(
                 nowUtc, ec, gpu, hwinfo, govEc, govGpu, govHwinfo, onAc, apps.GccRunning, doResumeResync);
+
+            // Evaluate ThermalGuard AFTER Coordinator.Tick so SensorFault / Watchdog death
+            // falls back to UNARMED cutoffs on the SAME tick (zero 1-tick lag).
+            SyncThermalGuardTier(tickRes.GovernorEval.State, tickRes.WatchdogDiedUnexpectedly, tickRes.WatchdogStartError);
+            var (guardState, guardMsg) = _thermalGuard.Evaluate(ec, gpu, hwinfo);
 
             if (tickRes.ResumeResult != null) LogAuditNotes(tickRes.ResumeResult);
             LastReconcileResult = tickRes.ReconcileResult;
@@ -1212,6 +1256,8 @@ public sealed class AppShellRuntime : IDisposable
                 CompanionApps = apps,
                 GuardState = guardState,
                 GuardMessage = guardMsg,
+                GovernorArmed = Coordinator.IsGovernorArmed,
+                GuardTier = EffectiveGuardConfig.Tier.ToString(),
                 Governor = tickRes.GovernorEval,
                 EventMark = mark
             };
