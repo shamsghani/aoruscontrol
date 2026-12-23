@@ -63,7 +63,9 @@ public sealed record SwissPreviewPayload(
     bool PreviewAutoArmEnabled = false,
     bool PreviewBootLoopTripped = false,
     string? PreviewAutoArmStatus = null,
-    string? PreviewBootRecoveryStatus = null);
+    string? PreviewBootRecoveryStatus = null,
+    bool IsHardwareVerified = true,
+    HardwareCompatibilityResult? PreviewHardwareCompat = null);
 
 /// <summary>
 /// Pure in-memory preview generator for Stage 6e visual QA.
@@ -79,6 +81,44 @@ public static class SwissBlueprintPreview
         var guard = new ThermalGuard { CpuWarnC = 88, CpuCutoffC = 92, GpuWarnC = 82, GpuCutoffC = 85, GpuHotspotCutoffC = 98 };
         var curve = BuildSampleCurve();
         var emptyFloor = new DynamicThermalFloorTracker();
+
+        if (key == "overview-unverified-hw")
+        {
+            var ec = new EcTelemetry { IsAvailable = false, Error = "Unverified laptop model — read-only mode" };
+            var gpu = MakeGpu(47, 8.2, 115.0, 420, 810, 5, "GpuIdle");
+            var unvHistory = BuildHistory(48, "overview-normal");
+            var unvLatest = MakeSnapshot(DateTime.Now, ec, gpu, MakeHwinfo(56, 51, 21.0, 52.0, 54.0), null, GuardState.Ok, "OK");
+            unvHistory[^1] = unvLatest;
+            var unvResult = HardwareCompatibilityGate.Evaluate(new DmiSystemIdentity("LENOVO", "Legion Pro 5", "82WM", "LPCN44WW"));
+            var unvRb = new ProfileReadbackReport([], false, "PREVIEW");
+            return new SwissPreviewPayload(
+                WorkstationPage.Overview, settings, emptyFloor, null, unvRb, unvHistory, unvLatest, guard,
+                WatchdogRunning: false, IsGovernorArmed: false, GovernorState.Normal,
+                ActiveOverridesSummary: "None (Unverified — Read-Only)", HasOwnedOverride: false, ActiveLadderDuty: null,
+                IsAdmin: true, ManagingPlan: false, CutoffLatched: false, CutoffFlashHigh: false,
+                CutoffText: "", SecondaryAlert: unvResult.StatusReason, FanCurve: [], EventMarkCount: 0,
+                IsHardwareVerified: false,
+                PreviewHardwareCompat: unvResult);
+        }
+
+        if (key == "overview-bios-mismatch")
+        {
+            var ec = MakeEc(56, 44, 2280, 2180, 68, fixedOn: 0, fixedSpd: 0, dynGetter: 0);
+            var gpu = MakeGpu(43, 8.2, 115.0, 420, 810, 5, "GpuIdle");
+            var bmHistory = BuildHistory(48, "overview-normal");
+            var bmLatest = MakeSnapshot(DateTime.Now, ec, gpu, MakeHwinfo(55, 50, 21.0, 49.0, 51.0), null, GuardState.Ok, "OK");
+            bmHistory[^1] = bmLatest;
+            var bmResult = HardwareCompatibilityGate.Evaluate(new DmiSystemIdentity("GIGABYTE", "AORUS 16X ASG", "X6LASG", "FF5"));
+            var bmRb = new ProfileReadbackReport([], false, "PREVIEW");
+            return new SwissPreviewPayload(
+                WorkstationPage.Overview, settings, emptyFloor, null, bmRb, bmHistory, bmLatest, guard,
+                WatchdogRunning: false, IsGovernorArmed: false, GovernorState.Normal,
+                ActiveOverridesSummary: "None (BIOS Lock — Read-Only)", HasOwnedOverride: false, ActiveLadderDuty: null,
+                IsAdmin: true, ManagingPlan: false, CutoffLatched: false, CutoffFlashHigh: false,
+                CutoffText: "", SecondaryAlert: bmResult.StatusReason, FanCurve: curve, EventMarkCount: 0,
+                IsHardwareVerified: false,
+                PreviewHardwareCompat: bmResult);
+        }
 
         if (key == "power-stage7b-autostart-locked")
         {

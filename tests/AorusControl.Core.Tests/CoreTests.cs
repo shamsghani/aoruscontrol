@@ -152,6 +152,12 @@ internal static class Program
         Run("AppSettingsV2_Stage7SettingsRoundtripAndIsolatedSavePreservesProfile", AppSettingsV2_Stage7SettingsRoundtripAndIsolatedSavePreservesProfile);
         Run("BootPlanRecoveryService_SkipsNonAdminAndNoOpsWhenCapsNormal", BootPlanRecoveryService_SkipsNonAdminAndNoOpsWhenCapsNormal);
         Run("GpuClockController_GetDefaultMarkerPath_RoutesProgramFilesToProgramDataState", GpuClockController_GetDefaultMarkerPath_RoutesProgramFilesToProgramDataState);
+        Run("HardwareCompatibilityGate_AllowsVerifiedAorus16xAsgAndFlagsBiosMismatch", HardwareCompatibilityGate_AllowsVerifiedAorus16xAsgAndFlagsBiosMismatch);
+        Run("HardwareCompatibilityGate_BlocksUnverifiedModelWrongSkuAndMissingDmi", HardwareCompatibilityGate_BlocksUnverifiedModelWrongSkuAndMissingDmi);
+        Run("AppCoordinator_RefusesAllEcGpuPowerAndArmWritesWhenHardwareUnverified", AppCoordinator_RefusesAllEcGpuPowerAndArmWritesWhenHardwareUnverified);
+        Run("HardwareCompatibilityGate_CliWriteGuardHelperBlocksUnverifiedAndAllowsVerified", HardwareCompatibilityGate_CliWriteGuardHelperBlocksUnverifiedAndAllowsVerified);
+        Run("HardwareCompatibilityGate_LocksWritesOnBiosMismatchUntilAcceptedPerVersion", HardwareCompatibilityGate_LocksWritesOnBiosMismatchUntilAcceptedPerVersion);
+        Run("AppCoordinator_LocksOnUnacceptedBiosMismatchAndUnlocksAfterExplicitAcceptance", AppCoordinator_LocksOnUnacceptedBiosMismatchAndUnlocksAfterExplicitAcceptance);
 
         Console.WriteLine();
         Console.WriteLine($"Tests complete: {_passed} passed, {_failed} failed.");
@@ -5981,5 +5987,166 @@ internal static class Program
         string expectedPortable = Path.Combine(portable, "logs", "gpu-clock-lock.marker");
         AssertEqual(expectedPortable, GpuClockController.GetDefaultMarkerPath(portable),
             "Portable/dev install must keep GPU lock marker under <baseDir>\\logs");
+    }
+
+    private static void HardwareCompatibilityGate_AllowsVerifiedAorus16xAsgAndFlagsBiosMismatch()
+    {
+        var exact = HardwareCompatibilityGate.Evaluate(new DmiSystemIdentity("GIGABYTE", "AORUS 16X ASG", "X6LASG", "FF2"));
+        AssertTrue(exact.IsVerified, "Exact AORUS 16X ASG / X6LASG / FF2 must verify");
+        AssertTrue(!exact.BiosDiffersFromTested, "Exact BIOS FF2 must not flag mismatch");
+        AssertEqual(HardwareCompatibilityGate.VerifiedBadgeText, exact.BadgeText);
+
+        var caseInsensitive = HardwareCompatibilityGate.Evaluate(new DmiSystemIdentity(" gigabyte ", "aorus 16x asg", "x6lasg", "ff2"));
+        AssertTrue(caseInsensitive.IsVerified, "Case-insensitive trimmed match must verify");
+
+        var diffBios = HardwareCompatibilityGate.Evaluate(new DmiSystemIdentity("GIGABYTE", "AORUS 16X ASG", "X6LASG", "FF5"));
+        AssertTrue(!diffBios.IsVerified, "Unaccepted BIOS mismatch must LOCK writes (read-only)");
+        AssertTrue(diffBios.ModelMatched && diffBios.BiosDiffersFromTested && diffBios.RequiresBiosAcceptance && !diffBios.BiosAcceptedByUser,
+            "Unaccepted BIOS FF5 must report ModelMatched + RequiresBiosAcceptance");
+        AssertEqual(HardwareCompatibilityGate.BiosLockedBadgeText, diffBios.BadgeText);
+        AssertTrue(diffBios.StatusReason.Contains("FF5", StringComparison.Ordinal) && diffBios.StatusReason.Contains("FF2", StringComparison.Ordinal),
+            "Reason must cite both detected and tested BIOS");
+    }
+
+    private static void HardwareCompatibilityGate_BlocksUnverifiedModelWrongSkuAndMissingDmi()
+    {
+        var otherVendor = HardwareCompatibilityGate.Evaluate(new DmiSystemIdentity("LENOVO", "Legion Pro 5", "82WM", "LPCN44WW"));
+        AssertTrue(!otherVendor.IsVerified, "Non-verified model must be read-only");
+        AssertEqual(HardwareCompatibilityGate.UnverifiedBadgeText, otherVendor.BadgeText);
+        AssertTrue(otherVendor.StatusReason.Contains("docs/PORTING.md", StringComparison.Ordinal), "Reason must point to PORTING.md");
+
+        var otherGigabyte = HardwareCompatibilityGate.Evaluate(new DmiSystemIdentity("GIGABYTE", "G5 KF", "G5KF", "FB03"));
+        AssertTrue(!otherGigabyte.IsVerified, "Other Gigabyte model must be blocked");
+
+        var wrongSku = HardwareCompatibilityGate.Evaluate(new DmiSystemIdentity("GIGABYTE", "AORUS 16X ASG", "X6OTHER", "FF2"));
+        AssertTrue(!wrongSku.IsVerified, "Mismatched SKU must fail closed");
+
+        var missing = HardwareCompatibilityGate.Evaluate(DmiSystemIdentity.Unknown);
+        AssertTrue(!missing.IsVerified, "Missing DMI must fail closed");
+        AssertTrue(missing.StatusReason.Contains("could not be read", StringComparison.OrdinalIgnoreCase), "Missing DMI reason must explain failure");
+    }
+
+    private static void AppCoordinator_RefusesAllEcGpuPowerAndArmWritesWhenHardwareUnverified()
+    {
+        var adapter = new FakeReconcilerAdapter();
+        var wdCtrl = new FakeWatchdogController();
+        string tmp = Path.Combine(Path.GetTempPath(), $"aorus-hwgate-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            string statePath = Path.Combine(tmp, "wd-state.json");
+            string hbPath = Path.Combine(tmp, "wd-hb.txt");
+            var unv = HardwareCompatibilityGate.Evaluate(new DmiSystemIdentity("ASUS", "ROG Zephyrus G16", "GU605", "318"));
+            using var rec = new HardwareReconciler(adapter, mutexName: null);
+            var wd = new WatchdogSupervisor(wdCtrl, statePath, hbPath, "mock-wd.exe", 1234, DateTime.UtcNow);
+            using var coord = new AppCoordinator(
+                AppSettingsV2.CreateDefault() with { SelectedFanProfile = FanProfileMode.Fixed, FixedFanDuty = 200, SelectedPowerProfile = PowerProfileId.Cool },
+                rec, wd, statePath,
+                hardwareWritesAllowed: unv.IsVerified,
+                hardwareCompatibility: unv);
+
+            DateTime now = DateTime.UtcNow;
+            var ec = new EcTelemetry { IsAvailable = true, CpuTempC = 85, GpuTempC = 80, FixedFanStatus = 0, FixedFanSpeed = 0 };
+            var gpu = new GpuTelemetry { IsAvailable = true, TempC = 80, PowerWatts = 80.0 };
+
+            AssertTrue(!coord.HardwareWritesAllowed, "HardwareWritesAllowed must be false");
+            AssertTrue(!coord.ArmGovernor(Guid.NewGuid(), Guid.NewGuid(), ec, now, out string? armErr) && !string.IsNullOrWhiteSpace(armErr), "ArmGovernor must refuse");
+            AssertTrue(!coord.EnableManagedPlan("Balanced", true, now, out _).Success, "EnableManagedPlan must refuse");
+            AssertTrue(!coord.RecloneManagedPlan("Balanced", true, now, out _).Success, "RecloneManagedPlan must refuse");
+            AssertTrue(!coord.SetBatteryChargeLimit(60).Success, "SetBatteryChargeLimit must refuse");
+            AssertTrue(!string.IsNullOrWhiteSpace(coord.ApplyProfileCpuCaps(true, now, bothSources: true).CpuCapWarning), "ApplyProfileCpuCaps must refuse");
+
+            CoordinatorTickResult tick = coord.Tick(now, ec, gpu, null, ec, gpu, null, true, false, false);
+            AssertTrue(!coord.Watchdog.IsRunning, "Watchdog must NOT start on unverified hardware");
+            AssertEqual(0, adapter.SetFixedFanDuties.Count, "Must issue ZERO fan writes");
+            AssertEqual(0, adapter.ChargeLimitCalls.Count, "Must issue ZERO charge writes");
+            AssertEqual(0, adapter.LockedGpu.Count, "Must issue ZERO GPU lock writes");
+            AssertEqual(0, adapter.ReclonePlanCount, "Must issue ZERO power-plan reclone writes");
+            AssertEqual(0, adapter.AppliedCaps.Count, "Must issue ZERO CPU cap writes");
+            AssertEqual(0, adapter.CallOrder.Count, "Must issue ZERO hardware adapter calls");
+            AssertEqual(0, adapter.WatchdogSyncs.Count, "Must issue ZERO watchdog ownership syncs");
+            AssertTrue(tick.GovernorEval != null, "Read-only governor evaluation still runs for monitoring/logging");
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, true); } catch { /* ignore */ }
+        }
+    }
+
+    private static void HardwareCompatibilityGate_CliWriteGuardHelperBlocksUnverifiedAndAllowsVerified()
+    {
+        var unv = HardwareCompatibilityGate.Evaluate(new DmiSystemIdentity("MSI", "Stealth 16", "MS-15F2", "E15F2IMS.10A"));
+        AssertTrue(!HardwareCompatibilityGate.TryAllowCliWrite(unv, "--set-charge-limit 60", out string refMsg), "CLI guard must block unverified");
+        AssertTrue(refMsg.Contains("REFUSED", StringComparison.Ordinal) && refMsg.Contains("Stealth 16", StringComparison.Ordinal), "Refusal must name command and model");
+
+        var ver = HardwareCompatibilityGate.Evaluate(new DmiSystemIdentity("GIGABYTE", "AORUS 16X ASG", "X6LASG", "FF2"));
+        AssertTrue(HardwareCompatibilityGate.TryAllowCliWrite(ver, "--set-charge-limit 60", out string okMsg) && string.IsNullOrEmpty(okMsg),
+            "CLI guard must allow verified AORUS 16X ASG");
+    }
+
+    private static void HardwareCompatibilityGate_LocksWritesOnBiosMismatchUntilAcceptedPerVersion()
+    {
+        var idFf5 = new DmiSystemIdentity("GIGABYTE", "AORUS 16X ASG", "X6LASG", "FF5");
+        var locked = HardwareCompatibilityGate.Evaluate(idFf5, acceptedBiosVersion: null);
+        AssertTrue(!locked.IsVerified && locked.RequiresBiosAcceptance, "FF5 without acceptance must lock writes");
+        AssertEqual(HardwareCompatibilityGate.BiosLockedBadgeText, locked.BadgeText);
+
+        var accepted = HardwareCompatibilityGate.Evaluate(idFf5, acceptedBiosVersion: "ff5");
+        AssertTrue(accepted.IsVerified && accepted.BiosAcceptedByUser && !accepted.RequiresBiosAcceptance,
+            "Accepting FF5 (case-insensitive) must unlock writes for FF5");
+        AssertEqual(HardwareCompatibilityGate.BiosAcceptedBadgeText, accepted.BadgeText);
+        AssertTrue(accepted.StatusReason.Contains("accepted", StringComparison.OrdinalIgnoreCase), "Accepted status stays visible");
+
+        // Subsequent BIOS update to FF6 MUST re-lock writes!
+        var idFf6 = new DmiSystemIdentity("GIGABYTE", "AORUS 16X ASG", "X6LASG", "FF6");
+        var relocked = HardwareCompatibilityGate.Evaluate(idFf6, acceptedBiosVersion: "FF5");
+        AssertTrue(!relocked.IsVerified && relocked.RequiresBiosAcceptance && !relocked.BiosAcceptedByUser,
+            "Updating BIOS FF5 -> FF6 must re-lock writes automatically");
+        AssertEqual(HardwareCompatibilityGate.BiosLockedBadgeText, relocked.BadgeText);
+    }
+
+    private static void AppCoordinator_LocksOnUnacceptedBiosMismatchAndUnlocksAfterExplicitAcceptance()
+    {
+        var adapter = new FakeReconcilerAdapter();
+        var wdCtrl = new FakeWatchdogController();
+        string tmp = Path.Combine(Path.GetTempPath(), $"aorus-bioslock-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            string statePath = Path.Combine(tmp, "wd-state.json");
+            string hbPath = Path.Combine(tmp, "wd-hb.txt");
+            string settingsPath = Path.Combine(tmp, "aorus-settings.json");
+            AppSettingsStore.SaveV2(AppSettingsV2.CreateDefault() with { SelectedPowerProfile = PowerProfileId.Balanced }, settingsPath);
+
+            var idFf5 = new DmiSystemIdentity("GIGABYTE", "AORUS 16X ASG", "X6LASG", "FF5");
+            var locked = HardwareCompatibilityGate.Evaluate(idFf5);
+            using var rec = new HardwareReconciler(adapter, mutexName: null);
+            var wd = new WatchdogSupervisor(wdCtrl, statePath, hbPath, "mock-wd.exe", 1234, DateTime.UtcNow);
+            using var coord = new AppCoordinator(
+                AppSettingsV2.CreateDefault(), rec, wd, statePath,
+                hardwareWritesAllowed: locked.IsVerified,
+                hardwareCompatibility: locked);
+
+            DateTime now = DateTime.UtcNow;
+            var ec = new EcTelemetry { IsAvailable = true, CpuTempC = 65, GpuTempC = 55 };
+            AssertTrue(!coord.HardwareWritesAllowed, "Locked on unaccepted FF5");
+            AssertTrue(!coord.ArmGovernor(Guid.NewGuid(), Guid.NewGuid(), ec, now, out _), "Arm refused while BIOS locked");
+            AssertTrue(!coord.SetBatteryChargeLimit(60).Success, "Charge write refused while BIOS locked");
+
+            // Explicit acceptance persisted isolated without touching SelectedPowerProfile
+            AppSettingsStore.SaveStage7SettingsOnly(s => s with { AcceptedBiosVersion = "FF5" }, settingsPath);
+            AppSettingsV2 reloaded = AppSettingsStore.LoadV2(settingsPath);
+            AssertEqual(PowerProfileId.Balanced, reloaded.SelectedPowerProfile, "Isolated save preserves profile");
+            AssertEqual("FF5", reloaded.Stage7.AcceptedBiosVersion);
+
+            var unlocked = HardwareCompatibilityGate.Evaluate(idFf5, acceptedBiosVersion: reloaded.Stage7.AcceptedBiosVersion);
+            coord.UpdateHardwareCompatibility(unlocked);
+            AssertTrue(coord.HardwareWritesAllowed, "Writes unlock after explicit FF5 acceptance");
+            AssertTrue(coord.SetBatteryChargeLimit(60).Success, "Charge write succeeds once FF5 accepted");
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, true); } catch { /* ignore */ }
+        }
     }
 }

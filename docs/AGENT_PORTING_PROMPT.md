@@ -7,14 +7,16 @@ This file is a drop-in playbook for adapting AorusControl using your own local c
 ## Non-Negotiable Safety Contract (Paste Into Your Agent's First Message)
 
 > **Rules for adapting AorusControl to this laptop:**
-> 1. **Never invoke any unverified WMI `Set*` / write method blindly.** Only inspect metadata and call read-only getters during discovery (`P0`/`P1`).
-> 2. **Always ask me before performing ANY live hardware write** (fan, EC flag, power plan, CPU cap, GPU clock lock, battery charge stop, or Task Scheduler change).
-> 3. **Snapshot baseline state before every write test and restore using the getter-as-source-of-truth rule** (verify the getter actually matches baseline; handle inverted polarity if needed).
-> 4. **Never skip watchdog kill-tests (`P3`).** Any lever that cannot be restored automatically after force-killing the parent process must stay disabled.
-> 5. **Keep the single-writer architecture intact:** all hardware writes go strictly through `AppCoordinator` → `HardwareReconciler`. Do not add hardware logic to ViewModels or XAML code-behind.
-> 6. **Never fabricate or guess thermal limits or benchmark numbers.** Label any unmeasured CPU/GPU/battery cap `PROVISIONAL`.
-> 7. **Run `dotnet build AorusControl.sln -c Release` and `AorusControl.Core.Tests.exe` after every code change**, and stop to report after each phase.
-> 8. **Check the full CSV for `guard_state == Cutoff` after any load test**, including gaps between phases.
+> 1. **Default endpoint is READ-ONLY support.** Keep `HardwareCompatibilityGate` locked (unverified models refused all writes) until the user explicitly opts into `P3+` write verification.
+> 2. **Never invoke any unverified WMI `Set*` / write method blindly.** Only inspect metadata and call read-only getters during discovery (`P0`/`P1`). `scripts/probe-laptop.ps1` must stay 100% read-only.
+> 3. **Require a recovery plan before any live write** (System Restore Point, `powercfg /export` backup, documented EC hard-reset power-button sequence, OEM reset path, BitLocker key handy if encrypted).
+> 4. **Always ask me before performing ANY live hardware write** (fan, EC flag, power plan, CPU cap, GPU clock lock, battery charge stop, or Task Scheduler change).
+> 5. **Verify every single flag individually & restore using the getter-as-source-of-truth rule.** Real-world example from AORUS 16X ASG BIOS `FF2`: `SetDynamicBoostStatus` has **inverted polarity** (`GetDynamicBoostStatus == NOT SetDynamicBoostStatus` — writing `1` pinned the GPU to `95 W`), and calling `SetFixedFanStatus(1)` before `SetFixedFanSpeed` latched `0 RPM`.
+> 6. **Never skip per-flag watchdog kill-tests (`P3`).** Any lever that cannot be restored automatically after force-killing the parent process must stay disabled.
+> 7. **Keep the single-writer architecture intact:** all hardware writes go strictly through `AppCoordinator` → `HardwareReconciler`. Do not add hardware logic to ViewModels or XAML code-behind.
+> 8. **Never fabricate or guess thermal limits or benchmark numbers.** Label any unmeasured CPU/GPU/battery cap `PROVISIONAL`. Do not promise that the app prevents crashes or shutdowns—firmware remains the primary protection.
+> 9. **Run `dotnet build AorusControl.sln -c Release` and `AorusControl.Core.Tests.exe` after every code change**, and stop to report after each phase.
+> 10. **Check the full CSV for `guard_state == Cutoff` after any load test**, including gaps between phases.
 
 ---
 
@@ -41,24 +43,26 @@ Let's map my OEM control app's modes read-only (zero writes from us).
 Stop and wait for my review before editing C# code.
 ```
 
-### Prompt P2 — Adapt Core Hardware Layer & Build
+### Prompt P2 — Adapt Core Read-Only Layer & Build (Recommended Default Endpoint)
 ```text
-Using our verified docs/wmi-map.md and the Code Touchpoints table in docs/PORTING.md, adapt AorusControl.Core for my laptop.
+Using our verified docs/wmi-map.md and the Code Touchpoints table in docs/PORTING.md, adapt AorusControl.Core for READ-ONLY support on my laptop first.
+- Keep HardwareCompatibilityGate locked so unverified models refuse ALL EC/GPU/power writes (do NOT add my model to VerifiedModels yet).
 - Keep AppCoordinator, HardwareReconciler, WatchdogSupervisor, and ThermalGuard intact.
-- Implement only verified/supported levers; degrade gracefully for unsupported features (no EC WMI, non-hybrid CPU, non-NVIDIA GPU, no battery charge stop).
-- Update unit tests in tests/AorusControl.Core.Tests/CoreTests.cs to cover my RPM decoding, duty scale, flag polarity, and sensor-sanity rules.
+- Degrade gracefully for unsupported features (no EC WMI, non-hybrid CPU, non-NVIDIA GPU, no battery charge stop).
+- Update unit tests in tests/AorusControl.Core.Tests/CoreTests.cs to cover my RPM decoding, duty scale, and sensor-sanity rules.
 - Keep unmeasured profile caps marked PROVISIONAL.
 - Do NOT perform any live hardware writes yet.
 Build AorusControl.sln -c Release, run AorusControl.Core.Tests.exe, report pass/fail counts and changed files, and stop.
 ```
 
-### Prompt P3 — Idle Single-Lever Write & Watchdog Kill-Tests
+### Prompt P3 — *(Optional)* Recovery Plan, Per-Flag Idle Writes & Watchdog Kill-Tests
 ```text
-Prepare a staged P3 idle verification plan for each lever we implemented (one lever at a time, at idle only, OEM app closed):
-1. Record full baseline getters first.
-2. Test each lever individually and check read-back over a few seconds (record observed polarity).
-3. Run the watchdog kill-test for each lever and verify exact restoration to baseline (getters, active Windows plan, GPU lock marker).
-4. Stop immediately on the first unexpected EC/hardware behavior and restore baseline via getters.
+I want to opt into testing write control on my laptop. Before touching any hardware:
+1. Confirm my recovery plan (System Restore Point, powercfg /export backup, EC hard-reset power-button sequence, OEM reset path, BitLocker key if encrypted).
+2. Prepare a staged P3 idle verification plan testing ONE flag/lever at a time (OEM app closed, full getter baseline first).
+3. Watch explicitly for inverted polarity (like SetDynamicBoostStatus on AORUS 16X ASG BIOS FF2 where getter == NOT setter) and write-order pitfalls (like SetFixedFanStatus(1) before SetFixedFanSpeed latching 0 RPM).
+4. Run a forced-kill watchdog restore test for EVERY lever and confirm exact getter/plan/GPU-lock baseline restoration.
+5. Only suggest adding my model to HardwareCompatibilityGate.VerifiedModels for levers that pass every kill-test.
 Show me the exact commands and wait for my go before running any write.
 ```
 
@@ -96,15 +100,18 @@ Report the final Port Readiness Checklist.
 
 ## Port Readiness Checklist
 
-A port to a new laptop is ready for daily use **only when every box below is checked**:
-
+### Tier A — Read-Only Support (Recommended Default Endpoint)
 - [ ] `scripts/probe-laptop.ps1` completed elevated and `docs/wmi-map.md` updated for exact model + BIOS
+- [ ] `HardwareCompatibilityGate` remains locked (`UNVERIFIED (RO)`) — all EC/GPU/power writes refused
 - [ ] RPM endianness, duty scale, tach-underflow filter, and dGPU sleep handling verified against HWiNFO64 / OEM app
-- [ ] Every enabled write lever passed an idle read-back test **and** a forced-kill watchdog restore test
-- [ ] Flag polarity verified via getters (no assumed `Set(1) => Get()==1`)
+- [ ] `dotnet build -c Release` (`0` errors) and `AorusControl.Core.Tests.exe` green
+
+### Tier B — Optional Write Support (Only After Completing Tier A + Recovery Plan)
+- [ ] Recovery plan confirmed (Restore Point, `powercfg /export`, EC hard-reset sequence, BitLocker key if encrypted)
+- [ ] Every enabled write flag/lever passed an idle read-back test **and** a forced-kill watchdog restore test
+- [ ] Flag polarity and write ordering verified via getters (no assumed `Set(1) => Get()==1`; inverted flags handled explicitly)
 - [ ] `PROCFREQMAX` / `PROCFREQMAX1` mapping and `PerCoreClockProbe` verified on your CPU
 - [ ] `ProfileModels` & `ProfileSafetyFloor` calibrated from measured data (unmeasured caps marked `PROVISIONAL`)
 - [ ] Log-only gaming soak replayed with **zero false Clamps** and **zero false SensorFaults**
 - [ ] Lowered-threshold armed run validated real `Warning → Clamp → StepDown → Release` and left no persisted test thresholds
-- [ ] `dotnet build -c Release` (`0` errors) and `AorusControl.Core.Tests.exe` green
-- [ ] Hardened `%ProgramFiles%\AorusControl` install, ACLs, `--start-minimized`, and single-instance wake verified
+- [ ] Hardened `%ProgramFiles%\AorusControl` install, ACLs, `--start-minimized`, single-instance wake, and 2-reboot recovery verified

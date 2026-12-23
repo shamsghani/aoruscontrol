@@ -67,7 +67,7 @@
                                             <Style TargetType="Border">
                                                 <Setter Property="Background" Value="{StaticResource BpWarnBrush}" />
                                                 <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsAdmin}" Value="True">
+                                                    <DataTrigger Binding="{Binding AdminBadgeOk}" Value="True">
                                                         <Setter Property="Background" Value="{StaticResource BpOkBrush}" />
                                                     </DataTrigger>
                                                 </Style.Triggers>
@@ -75,9 +75,9 @@
                                         </Border.Style>
                                         <TextBlock Text="{Binding AdminBadgeText}" Style="{StaticResource BpMonoText}" Foreground="#FFFFFF" FontSize="10" FontWeight="Bold" />
                                     </Border>
-                                    <TextBlock Text="UNIT // AORUS 16X ASG" Style="{StaticResource BpMonoText}" Foreground="#7DD3FC" FontSize="11" FontWeight="Bold" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding UnitIdentityText}" Style="{StaticResource BpMonoText}" Foreground="#7DD3FC" FontSize="11" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,6,0" TextTrimming="CharacterEllipsis" />
                                 </DockPanel>
-                                <TextBlock Text="i7-14650HX · RTX 4070 · 230W AC" Style="{StaticResource BpMonoText}" Foreground="#CBD5E1" FontSize="10" Margin="0,4,0,8" />
+                                <TextBlock Text="{Binding UnitSpecSubtitleText}" Style="{StaticResource BpMonoText}" Foreground="#CBD5E1" FontSize="10" Margin="0,4,0,8" TextTrimming="CharacterEllipsis" />
                                 <Border BorderBrush="#334155" BorderThickness="0,1,0,0" Padding="0,8,0,0">
                                     <DockPanel>
                                         <TextBlock DockPanel.Dock="Right" Text="{Binding ChargeStopBadgeText}" Style="{StaticResource BpMonoText}" Foreground="#CBD5E1" FontSize="10" VerticalAlignment="Center" />
@@ -321,10 +321,17 @@
                         </DockPanel>
                     </Border>
 
-                    <!-- Secondary Alert Banner (Drift / Tug-of-War / Watchdog) -->
+                    <!-- Secondary Alert Banner (Drift / Tug-of-War / Watchdog / Unverified HW / BIOS Lock) -->
                     <Border Background="{StaticResource BpWarnBgBrush}" BorderBrush="{StaticResource BpWarnBrush}" BorderThickness="1.5" Padding="10,6" Margin="0,0,0,12"
                             Visibility="{Binding SecondaryAlertVisible, Converter={StaticResource BoolToVis}}">
-                        <TextBlock Text="{Binding SecondaryAlertText}" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpWarnBrush}" FontSize="11" FontWeight="Bold" />
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="{Binding AcceptBiosButtonText}" Style="{StaticResource BpDangerButton}"
+                                    Command="{Binding AcceptBiosRiskCommand}"
+                                    Visibility="{Binding RequiresBiosAcceptance, Converter={StaticResource BoolToVis}}"
+                                    IsEnabled="{Binding CanAcceptBiosRisk}"
+                                    Padding="10,4" FontSize="10" Margin="12,0,0,0" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding SecondaryAlertText}" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpWarnBrush}" FontSize="11" FontWeight="Bold" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        </DockPanel>
                     </Border>
 
                     <!-- Page Header -->

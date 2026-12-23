@@ -6,20 +6,47 @@ If you are working with a local coding agent (Claude Code, Antigravity, Codex, C
 
 ---
 
+## Default Endpoint: Read-Only Support
+
+**Read-only support is the safe, recommended endpoint for any new laptop model.** Out of the box, `HardwareCompatibilityGate` (`src/AorusControl.Core/Services/HardwareCompatibilityGate.cs`) matches DMI/SMBIOS (`Manufacturer`, `Model`, `SystemSKUNumber`) against `VerifiedModels`. Any unverified laptop runs **strictly read-only**—all EC, GPU, and power-plan writes are refused in both the GUI and `aorusctl`.
+
+Even without unlocking writes, you still get:
+- 1 Hz telemetry logging (`WriteThrough` CSV + HWiNFO64 shared memory)
+- Offline replay (`aorusctl --analyze-session <csv> --replay-governor`)
+- Full-CSV `guard_state == Cutoff` scanning
+- Event 41 & crash forensics (excluding Fast Startup false alarms)
+- Read-only `scripts/probe-laptop.ps1` discovery
+
+**Unlocking writes (`P3+`) is optional, opt-in, and strictly per-flag / per-lever.** Never add a model to `HardwareCompatibilityGate.VerifiedModels` until every enabled lever has passed individual idle read-back verification **and** a forced-kill watchdog restore test.
+
+---
+
+## Recovery Plan Before Writing Anything (Mandatory for `P3+`)
+
+Before enabling or testing **any** hardware write on a new laptop:
+1. **Create a Windows System Restore Point** and note your current BIOS version.
+2. **Back up your current Windows power plans** (`powercfg /export "<backup.pow>" <GUID>`).
+3. **Know your laptop's EC hard-reset sequence** (typically unplug AC, shut down, hold power button `15–30 s` until LEDs flash/cycle) in case an EC flag latches fans off or stalls a sensor.
+4. **Keep your OEM control utility closed during tests**, but know how to launch it and reset back to its `Normal` / `Default` mode.
+5. **Have your BitLocker recovery key accessible** if encrypted (in case a BIOS/EC reset clears TPM state).
+6. **Never leave `Auto-Arm` or Task Scheduler autostart enabled** until `P3`–`P6` are complete.
+
+---
+
 ## Staged Porting Roadmap (`P0 → P7`)
 
-Never enable hardware writes before completing discovery and kill-tests. Every stage has a hard pass/fail gate.
+Never enable hardware writes before completing discovery, a recovery plan, and per-flag kill-tests. Every stage has a hard pass/fail gate.
 
 | Stage | Goal | Writes Allowed | Pass Gate |
 |---|---|---|---|
-| **P0** | Read-only hardware & WMI discovery | **None** | `laptop-probe-report.md` + `.json` generated while elevated |
-| **P1** | Passive OEM mode diffing | **None** | Vendor-specific `docs/wmi-map.md` documents getters, setters, units, and modes |
-| **P2** | Code adaptation & unit tests | **None** (mocked tests) | `dotnet build` (`0` errors) + `CoreTests` green |
-| **P3** | Single-lever idle write tests + watchdog kill-tests | **Idle, 1 lever at a time** | Every writable EC flag/fan/GPU/power lever passes kill-test & restores baseline via getter |
-| **P4** | CPU topology & frequency-cap check | **Idle/short PDH probe** | `PROCFREQMAX` / `PROCFREQMAX1` mapping confirmed on your CPU |
-| **P5** | GPU sweep & profile calibration | **Supervised benchmark** | Measured wattage/temps drive profile defaults & `ProfileSafetyFloor` |
-| **P6** | Log-only soak + lowered-threshold armed test | **Supervised load** | Zero false clamps on real logs; real clamp/ladder/release verified safely |
-| **P7** | Hardened `%ProgramFiles%` install & lifecycle check | **Install/Task Scheduler** | `L1`–`L4` pass (ACLs, `--start-minimized`, single-instance, zero-UAC task) |
+| **P0** | Read-only hardware & WMI discovery (`probe-laptop.ps1`) | **None** | `laptop-probe-report.md` + `.json` generated while elevated |
+| **P1** | Passive OEM mode diffing (**Recommended stop point for read-only support**) | **None** | Vendor-specific `docs/wmi-map.md` documents getters, setters, units, and modes |
+| **P2** | Code adaptation & unit tests (keep `HardwareCompatibilityGate` locked initially) | **None** (mocked tests) | `dotnet build` (`0` errors) + `CoreTests` green |
+| **P3** | *(Optional)* Per-flag idle write tests + watchdog kill-tests | **Idle, 1 lever at a time** | Every writable EC flag/fan/GPU/power lever passes kill-test & restores baseline via getter |
+| **P4** | *(Optional)* CPU topology & frequency-cap check | **Idle/short PDH probe** | `PROCFREQMAX` / `PROCFREQMAX1` mapping confirmed on your CPU |
+| **P5** | *(Optional)* GPU sweep & profile calibration | **Supervised benchmark** | Measured wattage/temps drive profile defaults & `ProfileSafetyFloor` |
+| **P6** | *(Optional)* Log-only soak + lowered-threshold armed test | **Supervised load** | Zero false clamps on real logs; real clamp/ladder/release verified safely |
+| **P7** | *(Optional)* Hardened `%ProgramFiles%` install & reboot verification | **Install/Task Scheduler** | `L1`–`L4` + 2-reboot recovery test pass |
 
 ---
 
@@ -60,7 +87,8 @@ With your OEM utility open (e.g., GCC, Armoury Crate, Lenovo Vantage, MSI Center
    - **Duty scale:** AORUS uses `0..229`; many laptops use `0..100` (`%`) or `0..255`.
    - **Underflow / idle stall:** Note bogus tach spikes at duty `0` (AORUS emits `>=6800 RPM` at `0` duty).
    - **dGPU sleep (Optimus / D3cold):** Note whether GPU temp returns `0` when sleeping so the governor doesn't misread it as `0°C` or trigger missing-read faults.
-   - **Flag polarity:** Never assume `SetFoo(1)` makes `GetFoo() == 1`. Record observed polarity per flag (on AORUS 16X ASG BIOS `FF2`, `GetDynamicBoostStatus == NOT SetDynamicBoostStatus`).
+   - **Flag polarity (critical lesson from AORUS 16X ASG):** Never assume `SetFoo(1)` makes `GetFoo() == 1`. On the reference AORUS 16X ASG (BIOS `FF2`), **`SetDynamicBoostStatus` is inverted** (`GetDynamicBoostStatus == NOT SetDynamicBoostStatus` — calling `SetDynamicBoostStatus(1)` actually turned Dynamic Boost **OFF** and pinned the RTX 4070 Laptop GPU limit to `95.00 W`!). Record observed polarity per flag and always restore by driving the **getter** back to baseline.
+   - **Ordering pitfalls (critical lesson from AORUS 16X ASG):** Calling `SetFixedFanStatus(1)` **before** `SetFixedFanSpeed(duty)` latches **`0 RPM`** on BIOS `FF2`. Always verify exact write ordering at idle with your eyes on RPMs and temps.
    - **Missing getters:** If a setter has no getter (e.g., `SetFanModeNotify` on AORUS), mark it **unverifiable** and do not probe it blind.
 4. **Update `docs/wmi-map.md`** with your laptop's confirmed table before editing code.
 
@@ -72,6 +100,7 @@ Update only the layers that differ for your laptop. Keep `AppCoordinator`, `Hard
 
 | File | Current AORUS 16X ASG Assumption | What to Change for Your Laptop |
 |---|---|---|
+| `src/AorusControl.Core/Services/HardwareCompatibilityGate.cs` | `VerifiedModels` contains only `GIGABYTE AORUS 16X ASG` (SKU `X6LASG`, BIOS `FF2`) | Keep **unchanged (read-only)** until P3+ kill-tests pass; only then add your exact `Manufacturer` / `Model` / `Sku` / `VerifiedBios` |
 | `src/AorusControl.Core/Hardware/GigabyteWmiReader.cs` | `root\wmi` class `GB_WMIACPI_Get`; `ByteSwap16` RPM; `0..229` duty scale; `GetFanIndexValue` (`Temperture` typo, indices `0..14`); `GetChargePolicy`/`GetChargeStop`; `GetDynamicBoostStatus`/`GetAIBoostStatus`/`GetPEGorSG` | Adapt class/method names (or create an `IEcTelemetryReader` adapter for your vendor), fix RPM endianness and duty-to-percent scale, map `GpuTempSleeping` correctly |
 | `src/AorusControl.Core/Hardware/GigabyteWmiWriter.cs` | `root\wmi` class `GB_WMIACPI_Set`; `SetFixedFanSpeed` **before** `SetFixedFanStatus(1)`; duty range `57..229`; inverted `SetDynamicBoostStatus` restore; `SetChargePolicy` (`4`/`0`) before `SetChargeStop` (`50..95`) | Implement only levers verified in P1/P3; preserve getter-as-source-of-truth restore loop and polarity check; return unsupported cleanly for missing features |
 | `src/AorusControl.Core/Hardware/WindowsPowerController.cs` | `PROCFREQMAX` = E-cores, `PROCFREQMAX1` = P-cores (`i7-14650HX`); `DefaultBasePlanName = "Gaming (3.6GHz Cap)"`; `MinGovernorClampEcoreMHz = 1200`, `MinGovernorClampPcoreMHz = 1600` | Verify core mapping in P4 (on non-hybrid Intel/AMD CPUs both or only `PROCFREQMAX` may apply); set your preferred base Windows power scheme name and safe clamp floors |
@@ -158,3 +187,34 @@ Confirm:
    - `--start-minimized` starts hidden in tray and a second launch wakes it cleanly
    - Optional Zero-UAC Task Scheduler logon task starts elevated with zero prompt
    - Leave `Auto-arm` OFF until you have completed P6 cleanly!
+
+### Manual Rollback Steps (After Reboot / Autostart Testing)
+
+If an autostart, auto-arm, or reboot recovery test is interrupted at any stage, run these steps from an **elevated Administrator PowerShell**:
+
+1. **Stop running processes:**
+   ```powershell
+   Get-Process -Name "AorusControl.App","aorus-watchdog" -ErrorAction SilentlyContinue | Stop-Process -Force
+   ```
+2. **Remove the scheduled logon task:**
+   ```powershell
+   schtasks.exe /Delete /TN "\AorusControl\AorusControlElevatedAutostart" /F
+   ```
+3. **Reset Auto-Arm & the boot-loop breaker** in `C:\ProgramData\AorusControl\State\aorus-settings.json` (set `Stage7.AutostartEnabled = false`, `AutoArmGovernorOnLaunch = false`, `ConsecutiveUncleanAutoArmBoots = 0`, `BootLoopBreakerTripped = false` — or click **Disable** / **Reset Breaker** on page `05.4`).
+4. **Confirm active Windows power plan is not stranded on `AorusControl`:**
+   ```powershell
+   powercfg /getactivescheme
+   # If stranded, restore your original plan GUID:
+   powercfg /setactive <ORIGINAL_PLAN_GUID>
+   ```
+5. **Reset any leftover GPU clock lock & marker:**
+   ```powershell
+   nvidia-smi --reset-gpu-clocks
+   Remove-Item "C:\ProgramData\AorusControl\State\logs\gpu-clock-lock.marker" -Force -ErrorAction SilentlyContinue
+   ```
+6. **Confirm baseline getters:**
+   ```powershell
+   .\src\AorusControl.Cli\bin\Release\net8.0-windows\aorusctl.exe --once
+   nvidia-smi -q -d PERFORMANCE | Select-String "Applications Clocks Setting"
+   ```
+   *(To remove the installed binaries too, run `.\scripts\uninstall-aoruscontrol.ps1`.)*

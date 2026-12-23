@@ -21,6 +21,12 @@ public sealed class ShellViewModel : ObservableObject
 {
     private WorkstationPage _activePage = WorkstationPage.Overview;
     private bool _isAdmin;
+    private bool _isHardwareVerified = true;
+    private bool _biosAcceptedByUser;
+    private bool _requiresBiosAcceptance;
+    private string _acceptBiosButtonText = "Accept BIOS Risk";
+    private string _unitIdentityText = "UNIT // UNKNOWN MODEL";
+    private string _unitSpecSubtitleText = "DMI pending...";
     private string _adminBadgeText = "READ-ONLY";
     private string _powerSourceBadgeText = "AC 230W";
     private string _dgpuBadgeText = "dGPU: --";
@@ -127,7 +133,15 @@ public sealed class ShellViewModel : ObservableObject
         _ => string.Empty
     };
 
-    public bool IsAdmin { get => _isAdmin; set => SetProperty(ref _isAdmin, value); }
+    public bool IsAdmin { get => _isAdmin; set { if (SetProperty(ref _isAdmin, value)) { OnPropertyChanged(nameof(AdminBadgeOk)); OnPropertyChanged(nameof(CanAcceptBiosRisk)); } } }
+    public bool IsHardwareVerified { get => _isHardwareVerified; set { if (SetProperty(ref _isHardwareVerified, value)) OnPropertyChanged(nameof(AdminBadgeOk)); } }
+    public bool BiosAcceptedByUser { get => _biosAcceptedByUser; set { if (SetProperty(ref _biosAcceptedByUser, value)) OnPropertyChanged(nameof(AdminBadgeOk)); } }
+    public bool RequiresBiosAcceptance { get => _requiresBiosAcceptance; set { if (SetProperty(ref _requiresBiosAcceptance, value)) OnPropertyChanged(nameof(CanAcceptBiosRisk)); } }
+    public bool CanAcceptBiosRisk => IsAdmin && RequiresBiosAcceptance;
+    public string AcceptBiosButtonText { get => _acceptBiosButtonText; set => SetProperty(ref _acceptBiosButtonText, value); }
+    public string UnitIdentityText { get => _unitIdentityText; set => SetProperty(ref _unitIdentityText, value); }
+    public string UnitSpecSubtitleText { get => _unitSpecSubtitleText; set => SetProperty(ref _unitSpecSubtitleText, value); }
+    public bool AdminBadgeOk => IsAdmin && IsHardwareVerified && !BiosAcceptedByUser;
     public string AdminBadgeText { get => _adminBadgeText; set => SetProperty(ref _adminBadgeText, value); }
     public string PowerSourceBadgeText { get => _powerSourceBadgeText; set => SetProperty(ref _powerSourceBadgeText, value); }
     public string DgpuBadgeText { get => _dgpuBadgeText; set => SetProperty(ref _dgpuBadgeText, value); }
@@ -172,6 +186,7 @@ public sealed class ShellViewModel : ObservableObject
     public ICommand MuteAlarmCommand { get; }
     public ICommand RelaunchAdminCommand { get; }
     public ICommand SafeExitCommand { get; }
+    public ICommand AcceptBiosRiskCommand { get; }
 
     public ShellViewModel(
         Action onMarkEvent,
@@ -219,7 +234,8 @@ public sealed class ShellViewModel : ObservableObject
         Action? onDisableAutostart = null,
         Action<bool>? onSetStartMinimized = null,
         Action<bool>? onSetAutoArmOnLaunch = null,
-        Action? onResetBootLoopBreaker = null)
+        Action? onResetBootLoopBreaker = null,
+        Action? onAcceptBiosRisk = null)
     {
         Profiles = new ProfilesViewModel(onSelectPower, onSelectFan, onApplyFixedDuty, onToggleDynBoostOff, onRefreshCurve);
         ThermalSafety = new ThermalSafetyViewModel(
@@ -248,6 +264,7 @@ public sealed class ShellViewModel : ObservableObject
         MuteAlarmCommand = new RelayCommand(onMuteAlarm);
         RelaunchAdminCommand = new RelayCommand(onRelaunchAdmin);
         SafeExitCommand = new RelayCommand(onSafeExit);
+        AcceptBiosRiskCommand = new RelayCommand(onAcceptBiosRisk ?? (() => { }));
     }
 
     public void UpdateFromSnapshot(
@@ -271,7 +288,8 @@ public sealed class ShellViewModel : ObservableObject
         string? curveError = null,
         bool testSessionActive = false,
         string? testSessionBanner = null,
-        SimulatedSensorOverride? simOverride = null)
+        SimulatedSensorOverride? simOverride = null,
+        HardwareCompatibilityResult? hardwareCompat = null)
     {
         ProfileReadbackReport report = ProfileReadbackVerifier.Verify(
             coordinator.Settings,
@@ -311,7 +329,8 @@ public sealed class ShellViewModel : ObservableObject
             curveError,
             testSessionActive,
             testSessionBanner,
-            simOverride);
+            simOverride,
+            hardwareCompat: hardwareCompat);
     }
 
     public void UpdateFromPureState(
@@ -355,10 +374,35 @@ public sealed class ShellViewModel : ObservableObject
         IReadOnlyList<string>? recentMarks = null,
         string? hotkeyDisplayLabel = null,
         string? hotkeyStatusMessage = null,
-        bool hotkeyEnabled = true)
+        bool hotkeyEnabled = true,
+        HardwareCompatibilityResult? hardwareCompat = null)
     {
+        bool isHardwareVerified = hardwareCompat?.IsVerified ?? true;
+        bool biosAccepted = hardwareCompat?.BiosAcceptedByUser ?? false;
+        bool requiresBiosAccept = hardwareCompat?.RequiresBiosAcceptance ?? false;
+        bool canWriteHardware = isAdmin && isHardwareVerified;
+
         IsAdmin = isAdmin;
-        AdminBadgeText = isAdmin ? "ADMIN" : "READ-ONLY";
+        IsHardwareVerified = isHardwareVerified;
+        BiosAcceptedByUser = biosAccepted;
+        RequiresBiosAcceptance = requiresBiosAccept;
+
+        if (hardwareCompat != null)
+        {
+            string model = string.IsNullOrWhiteSpace(hardwareCompat.Identity.Model) ? "UNKNOWN MODEL" : hardwareCompat.Identity.Model.Trim();
+            string mfr = string.IsNullOrWhiteSpace(hardwareCompat.Identity.Manufacturer) ? "Unknown" : hardwareCompat.Identity.Manufacturer.Trim();
+            string sku = string.IsNullOrWhiteSpace(hardwareCompat.Identity.Sku) ? "Unknown" : hardwareCompat.Identity.Sku.Trim();
+            string bios = string.IsNullOrWhiteSpace(hardwareCompat.Identity.BiosVersion) ? "Unknown" : hardwareCompat.Identity.BiosVersion.Trim();
+            UnitIdentityText = $"UNIT // {model}";
+            UnitSpecSubtitleText = $"{mfr} · {sku} · BIOS {bios}";
+            AcceptBiosButtonText = $"Accept BIOS {bios} Risk";
+        }
+
+        AdminBadgeText = !isAdmin
+            ? "READ-ONLY"
+            : (isHardwareVerified
+                ? (biosAccepted ? HardwareCompatibilityGate.BiosAcceptedBadgeText : "ADMIN")
+                : (hardwareCompat?.BadgeText ?? HardwareCompatibilityGate.UnverifiedBadgeText));
         PowerSourceBadgeText = snap.Power.OnAcPower == false ? "BATT" : "AC 230W";
 
         if (snap.Ec.GpuTempSleeping)
@@ -422,14 +466,14 @@ public sealed class ShellViewModel : ObservableObject
             snap, guard, settings.SelectedPowerProfile, settings.SelectedFanProfile,
             isGovernorArmed, governorState, activeOverridesSummary, hasOwnedOverride,
             activeLadderDuty, dynamicFloorActive, historyCount, maxHistory);
-        Profiles.UpdateFromPureState(settings, dynamicFloor, desired, readback, isAdmin, curvePoints ?? [], curveError);
+        Profiles.UpdateFromPureState(settings, dynamicFloor, desired, readback, canWriteHardware, curvePoints ?? [], curveError);
         ThermalSafety.UpdateFromPureState(
             settings,
             guard,
             snap.Governor,
             governorState,
             isGovernorArmed,
-            isAdmin,
+            canWriteHardware,
             testSessionActive,
             activeLadderDuty,
             simOverride ?? new SimulatedSensorOverride(),
@@ -450,7 +494,7 @@ public sealed class ShellViewModel : ObservableObject
             ? $"Mark Event ({(string.IsNullOrWhiteSpace(hotkeyDisplayLabel) ? "Ctrl+Shift+M" : hotkeyDisplayLabel)})"
             : "Mark Event";
         PowerBattery.UpdateFromPureState(
-            snap, settings, isAdmin, isGovernorArmed, managingPlan,
+            snap, settings, canWriteHardware, isGovernorArmed, managingPlan,
             forceSyncCapInputs: forceSyncSafetyInputs);
         HasAnyActiveOverride =
             hasOwnedOverride ||

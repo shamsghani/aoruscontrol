@@ -177,7 +177,8 @@ public partial class SwissBlueprintWindow : Window
             onDisableAutostart: () => { _runtime.DisableAutostartTask(); RefreshLogsHeaderNow(); },
             onSetStartMinimized: m => { _runtime.SetStartMinimized(m); RefreshLogsHeaderNow(); },
             onSetAutoArmOnLaunch: a => { _runtime.SetAutoArmOnLaunch(a); RefreshLogsHeaderNow(); },
-            onResetBootLoopBreaker: () => { _runtime.ResetBootLoopBreaker(); RefreshLogsHeaderNow(); });
+            onResetBootLoopBreaker: () => { _runtime.ResetBootLoopBreaker(); RefreshLogsHeaderNow(); },
+            onAcceptBiosRisk: () => { _runtime.AcceptCurrentBiosRisk(); RefreshLogsHeaderNow(); });
         DataContext = _vm;
 
         _toastTimer.Tick += (_, _) =>
@@ -314,7 +315,8 @@ public partial class SwissBlueprintWindow : Window
                 preview.RecentMarks,
                 preview.HotkeyDisplayLabel,
                 preview.HotkeyStatusMessage,
-                preview.HotkeyEnabled);
+                preview.HotkeyEnabled,
+                preview.PreviewHardwareCompat);
             if (!string.IsNullOrWhiteSpace(preview.ValidationError))
             {
                 _vm.ThermalSafety.CpuStepDownInput = "87";
@@ -332,7 +334,7 @@ public partial class SwissBlueprintWindow : Window
             if (preview.PreviewBasePlans != null)
                 _vm.PowerBattery.SetBasePlanOptions(preview.PreviewBasePlans, preview.Settings.BasePlanName);
             _vm.PowerBattery.UpdateFromPureState(
-                preview.Latest, preview.Settings, preview.IsAdmin, preview.IsGovernorArmed, preview.ManagingPlan,
+                preview.Latest, preview.Settings, preview.IsAdmin && preview.IsHardwareVerified, preview.IsGovernorArmed, preview.ManagingPlan,
                 preview.PreviewDrainState, preview.PreviewChargeWrite, preview.PreviewClockProbeText,
                 isClockProbing: false, preview.PreviewPlanStatusText, forceSyncCapInputs: true);
             _vm.PowerBattery.UpdateStage7bState(
@@ -374,7 +376,8 @@ public partial class SwissBlueprintWindow : Window
             _runtime.FanCurveError,
             _runtime.IsTestSessionModeActive,
             _runtime.TestSessionBannerText,
-            _runtime.SimOverride);
+            _runtime.SimOverride,
+            _runtime.HardwareCompatibility);
 
         _vm.TelemetryLogs.UpdateLiveStatus(
             _runtime.IsAdmin,
@@ -392,7 +395,7 @@ public partial class SwissBlueprintWindow : Window
 
         _vm.PowerBattery.HasExternalPlanDrift = _runtime.HasExternalPlanDrift;
         _vm.PowerBattery.UpdateFromPureState(
-            snap, _runtime.Coordinator.Settings, _runtime.IsAdmin,
+            snap, _runtime.Coordinator.Settings, _runtime.CanWriteHardware,
             _runtime.Coordinator.IsGovernorArmed, _runtime.ManagingPowerPlan,
             _runtime.LastAcDrainState, _runtime.LastChargeWriteResult,
             _runtime.LastClockProbeText, _runtime.IsClockProbing,

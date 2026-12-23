@@ -335,6 +335,7 @@ public sealed record Stage7BootRecoverySettings
     public int ConsecutiveUncleanAutoArmBoots { get; init; } = 0;
     public bool BootLoopBreakerTripped { get; init; } = false;
     public string? LastBootRecoverySummary { get; init; }
+    public string? AcceptedBiosVersion { get; init; }
 
     public Stage7BootRecoverySettings Sanitize()
     {
@@ -344,11 +345,13 @@ public sealed record Stage7BootRecoverySettings
         CpuFreqCapProfile? safeDc = LastKnownNormalDcCaps != null
             ? ProfileCatalog.SanitizeProfileCpuCaps(LastKnownNormalDcCaps, new CpuFreqCapProfile(2200, 2800))
             : null;
+        string? safeBios = string.IsNullOrWhiteSpace(AcceptedBiosVersion) ? null : AcceptedBiosVersion.Trim();
         return this with
         {
             LastKnownNormalAcCaps = safeAc,
             LastKnownNormalDcCaps = safeDc,
-            ConsecutiveUncleanAutoArmBoots = Math.Max(0, ConsecutiveUncleanAutoArmBoots)
+            ConsecutiveUncleanAutoArmBoots = Math.Max(0, ConsecutiveUncleanAutoArmBoots),
+            AcceptedBiosVersion = safeBios
         };
     }
 }

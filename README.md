@@ -2,13 +2,19 @@
 
 A Windows C#/.NET 8 replacement for **Gigabyte Control Center (GCC)** built around safety-first hardware control, deterministic crash recovery, transparent telemetry, and empirical verification.
 
+## Disclaimers & Important Notices
+
+- **Tested on one model and BIOS only:** Verified exclusively on a **GIGABYTE AORUS 16X ASG** (`SKU: X6LASG`, `BIOS: FF2`). The app enforces a **fail-closed DMI hardware gate** (`HardwareCompatibilityGate`): on any unverified model or SKU, it automatically runs **read-only** (monitoring, probe, CSV logging, offline replay, forensics) and refuses all EC, GPU, and power-plan writes with a visible reason.
+- **Use at your own risk:** Provided **"AS IS"** without warranty of any kind under the [MIT License](LICENSE). Modifying EC flags, fan speeds, power limits, or clock ceilings carries risk of instability, thermal stress, or hardware damage if misconfigured.
+- **No affiliation & trademark notice:** This project is **not affiliated with, endorsed by, or supported by GIGABYTE Technology Co., Ltd. or AORUS**. `GIGABYTE` and `AORUS` are trademarks of their respective owners. *(A neutral project/UI rename is currently under consideration to remove trademark ambiguity.)*
+- **Firmware remains the primary protection:** Your laptop's embedded controller (EC), BIOS, and silicon thermal protections remain the primary safeguards. **AorusControl makes no guarantee of preventing thermal throttling, crashes, or hardware shutdowns.**
+
 > **Adapting this to another laptop?**
-> AorusControl's EC WMI methods, fan duty scale, CPU core-cap mapping, and thermal limits are empirically verified for **one specific machine** (**GIGABYTE AORUS 16X ASG**, SKU `X6LASG`, BIOS `FF2`).
-> **Do not enable hardware writes on a different laptop model or BIOS** until you probe and verify its control surface.
+> Unverified laptops run **read-only by default**—and read-only monitoring + forensics is the **recommended endpoint** unless you carefully verify each write lever one by one.
 > Start with the **Porting & Local-Agent Adaptation Kit**:
 > - [`scripts/probe-laptop.ps1`](scripts/probe-laptop.ps1) — 100% read-only hardware, WMI, GPU, power-plan, and HWiNFO discovery script
-> - [`docs/PORTING.md`](docs/PORTING.md) — Staged porting runbook (`P0 → P7`), exact code touchpoints, and graceful-degradation guide
-> - [`docs/AGENT_PORTING_PROMPT.md`](docs/AGENT_PORTING_PROMPT.md) — Copy-paste playbook for using your own local coding agent (Claude Code, Antigravity, Codex, Cursor, Gemini CLI) to adapt and verify the app safely
+> - [`docs/PORTING.md`](docs/PORTING.md) — Staged porting runbook (`P0 → P7`), recovery plan checklist, exact code touchpoints, and graceful-degradation guide
+> - [`docs/AGENT_PORTING_PROMPT.md`](docs/AGENT_PORTING_PROMPT.md) — Copy-paste playbook for using your own local coding agent (Claude Code, Antigravity, Codex, Cursor, Gemini CLI) safely
 
 ---
 
@@ -96,6 +102,7 @@ Temperature   FanRelease   ProfileSafety
 
 ### Core Safety Mechanisms
 
+- **Fail-closed DMI hardware gate (`HardwareCompatibilityGate`):** Reads `Win32_ComputerSystem` (`Manufacturer`, `Model`, `SystemSKUNumber`) and `Win32_BIOS` (`SMBIOSBIOSVersion`). Only verified allowlisted models (currently `GIGABYTE AORUS 16X ASG`, SKU `X6LASG`) may execute EC/GPU/power writes; unverified models stay strictly read-only with an amber `UNVERIFIED (RO)` badge and clear refusal reason (in both UI and `aorusctl`).
 - **Out-of-process watchdog (`aorus-watchdog.exe`):**
   - Persists write-ahead ownership state (`watchdog-state-*.json` + `.bak`) using `FileOptions.WriteThrough` and OS disk flush (`Flush(true)`).
   - **Poll-completion stall gating:** The heartbeat timer only pulses while the real poll loop has completed within the last `15 s`. A hung UI/poll thread stops heartbeats and triggers failsafe restore automatically.
@@ -249,6 +256,7 @@ From an **elevated Administrator PowerShell**:
 ## Repository Structure
 
 ```text
+├── LICENSE                        # MIT License
 ├── docs/
 │   ├── wmi-map.md                 # Empirically verified AORUS 16X ASG (BIOS FF2) WMI map
 │   ├── PORTING.md                 # Staged P0→P7 guide & touchpoints for other laptops
@@ -272,4 +280,4 @@ From an **elevated Administrator PowerShell**:
 
 ## License & Disclaimer
 
-Provided as-is for personal experimentation and educational use. Controlling laptop Embedded Controllers (EC), fans, power limits, and clock ceilings carries hardware risk if misconfigured. Always verify getters, test single levers at idle with the watchdog armed, and keep OEM defaults documented before changing values on any new laptop model or BIOS version.
+Licensed under the [MIT License](LICENSE). Not affiliated with, endorsed by, or supported by GIGABYTE Technology Co., Ltd. or AORUS. Controlling laptop Embedded Controllers (EC), fans, power limits, and clock ceilings carries hardware risk if misconfigured. Your laptop's firmware and silicon protections remain the primary thermal safeguard; this software makes no guarantee of preventing throttling, crashes, or hardware shutdowns. Always keep unverified models read-only, verify getters per flag, test single levers at idle with the watchdog armed, and prepare a recovery plan before writing hardware state.

@@ -31,6 +31,18 @@ public sealed class AppCoordinator : IDisposable
     public HardwareReconciler Reconciler { get; }
     public WatchdogSupervisor Watchdog { get; }
 
+    public bool HardwareWritesAllowed { get; private set; }
+    public HardwareCompatibilityResult? HardwareCompatibility { get; private set; }
+    private string WriteRefusalReason => HardwareCompatibility?.StatusReason
+        ?? "UNVERIFIED MODEL (READ-ONLY): All EC/GPU/power writes are refused.";
+
+    public void UpdateHardwareCompatibility(HardwareCompatibilityResult compatibility)
+    {
+        ArgumentNullException.ThrowIfNull(compatibility);
+        HardwareCompatibility = compatibility;
+        HardwareWritesAllowed = compatibility.IsVerified;
+    }
+
     public bool IsGovernorArmed { get; private set; }
     public bool ManagePowerPlan { get; set; }
     public string? OriginalPowerPlanGuid { get; set; }
@@ -80,12 +92,16 @@ public sealed class AppCoordinator : IDisposable
         AppSettingsV2 initialSettings,
         HardwareReconciler reconciler,
         WatchdogSupervisor watchdog,
-        string? watchdogStatePath = null)
+        string? watchdogStatePath = null,
+        bool hardwareWritesAllowed = true,
+        HardwareCompatibilityResult? hardwareCompatibility = null)
     {
         Settings = (initialSettings ?? AppSettingsV2.CreateDefault()).Sanitize();
         Reconciler = reconciler ?? throw new ArgumentNullException(nameof(reconciler));
         Watchdog = watchdog ?? throw new ArgumentNullException(nameof(watchdog));
         _watchdogStatePath = watchdogStatePath;
+        HardwareWritesAllowed = hardwareWritesAllowed;
+        HardwareCompatibility = hardwareCompatibility;
         Governor = new TemperatureGovernor(Settings.GovernorThresholds with { LogOnly = true });
         DynamicFloor = new DynamicThermalFloorTracker();
         FanLadder = new FanReleaseLadderTracker();
@@ -98,6 +114,12 @@ public sealed class AppCoordinator : IDisposable
         DateTime nowUtc,
         out string? error)
     {
+        if (!HardwareWritesAllowed)
+        {
+            error = WriteRefusalReason;
+            IsGovernorArmed = false;
+            return false;
+        }
         error = null;
         Reconciler.CaptureBaselinesIfNeeded(realEc);
         Reconciler.ManagedPlanGuid = managedPlanGuid;
@@ -163,6 +185,12 @@ public sealed class AppCoordinator : IDisposable
 
     public PlanEnsureResult EnableManagedPlan(string basePlanName, bool onAc, DateTime nowUtc, out ReconcileResult capResult)
     {
+        if (!HardwareWritesAllowed)
+        {
+            capResult = new ReconcileResult { CpuCapWarning = WriteRefusalReason, AuditNotes = [WriteRefusalReason] };
+            return new PlanEnsureResult(false, Guid.Empty, "Unknown", Guid.Empty, false, WriteRefusalReason);
+        }
+
         string? fallbackOrig = !string.IsNullOrWhiteSpace(OriginalPowerPlanGuid)
             ? OriginalPowerPlanGuid
             : (Reconciler.OriginalPlanGuid != Guid.Empty ? Reconciler.OriginalPlanGuid.ToString() : null);
@@ -219,6 +247,12 @@ public sealed class AppCoordinator : IDisposable
 
     public PlanEnsureResult RecloneManagedPlan(string basePlanName, bool onAc, DateTime nowUtc, out ReconcileResult? capResult)
     {
+        if (!HardwareWritesAllowed)
+        {
+            capResult = null;
+            return new PlanEnsureResult(false, Guid.Empty, "Unknown", Guid.Empty, false, WriteRefusalReason);
+        }
+
         string? fallbackOrig = !string.IsNullOrWhiteSpace(OriginalPowerPlanGuid)
             ? OriginalPowerPlanGuid
             : (Reconciler.OriginalPlanGuid != Guid.Empty ? Reconciler.OriginalPlanGuid.ToString() : null);
@@ -263,11 +297,25 @@ public sealed class AppCoordinator : IDisposable
         return ApplyProfileCpuCaps(onAc, nowUtc, bothSources: true);
     }
 
-    public ChargeWriteResult SetBatteryChargeLimit(int? stopPercent) =>
-        Reconciler.SetBatteryChargeLimit(stopPercent);
+    public ChargeWriteResult SetBatteryChargeLimit(int? stopPercent)
+    {
+        if (!HardwareWritesAllowed)
+        {
+            return new ChargeWriteResult(
+                false, false,
+                stopPercent.HasValue ? GigabyteWmiWriter.ChargePolicyCustomStop : GigabyteWmiWriter.ChargePolicyFull,
+                stopPercent.HasValue ? (byte)Math.Clamp(stopPercent.Value, 50, 95) : GigabyteWmiWriter.FullCapacityStopArg,
+                null, null,
+                WriteRefusalReason);
+        }
+        return Reconciler.SetBatteryChargeLimit(stopPercent);
+    }
 
     public ReconcileResult ApplyProfileCpuCaps(bool onAc, DateTime nowUtc, bool bothSources = false)
     {
+        if (!HardwareWritesAllowed)
+            return new ReconcileResult { CpuCapWarning = WriteRefusalReason, AuditNotes = [WriteRefusalReason] };
+
         PowerProfileSpec prof = Settings.GetSelectedProfile();
         FanSafetyResolution fanSafety = LastFanSafety ?? ProfileSafetyFloor.ResolveStatic(Settings.SelectedPowerProfile, Settings.SelectedFanProfile, Settings.FixedFanDuty);
         bool extTurbo = Reconciler.PreservedExternalTurbo;
@@ -389,6 +437,21 @@ public sealed class AppCoordinator : IDisposable
             extTurboPreExisting,
             activeLadderDuty);
         LastDesiredState = desired;
+
+        // 5b. Fail-closed DMI hardware gate: keep read-only telemetry/governor evaluation running,
+        //     but NEVER start the watchdog or invoke Reconciler hardware writes on unverified models.
+        if (!HardwareWritesAllowed)
+        {
+            Watchdog.RecordLoopCompleted(nowUtc);
+            return new CoordinatorTickResult
+            {
+                GovernorEval = govEval,
+                FanSafety = fanSafety,
+                DesiredState = desired,
+                ReconcileResult = new ReconcileResult { AuditNotes = [WriteRefusalReason] },
+                ActiveLadderFixedDuty = activeLadderDuty
+            };
+        }
 
         // 6. Ensure watchdog is live BEFORE any hardware write (even when Governor Actions are OFF!)
         bool needWd = desired.NeedsWatchdog || Reconciler.HasAnyOwnedOverride;

@@ -106,6 +106,9 @@ public sealed class AppShellRuntime : IDisposable
     public GovernorDecisionLogger GovLogger => _govLogger;
     public IReadOnlyList<TelemetrySnapshot> History => _history;
     public bool IsAdmin => Program.IsAdministrator();
+    public HardwareCompatibilityResult HardwareCompatibility { get; private set; }
+    public bool IsHardwareVerified => HardwareCompatibility.IsVerified;
+    public bool CanWriteHardware => IsAdmin && IsHardwareVerified;
     public bool PollNvml => _pollNvml;
     public int PollIntervalMs => (int)_pollTimer.Interval.TotalMilliseconds;
     public bool ManagingPowerPlan => _managingPowerPlan;
@@ -153,6 +156,7 @@ public sealed class AppShellRuntime : IDisposable
         get
         {
             var parts = new List<string>();
+            if (!IsHardwareVerified) parts.Add(HardwareCompatibility.StatusReason);
             if (_simOverride.Enabled) parts.Add("SIMULATION ACTIVE — GOVERNOR BLIND TO REAL TEMPS (ALARMS STAY REAL)");
             if (!string.IsNullOrWhiteSpace(_startupAlertWarningText)) parts.Add(_startupAlertWarningText);
             if (!string.IsNullOrWhiteSpace(_forensicsAlertWarningText)) parts.Add(_forensicsAlertWarningText);
@@ -258,12 +262,24 @@ public sealed class AppShellRuntime : IDisposable
             ? $"Secure %ProgramFiles% install verified ({Path.GetDirectoryName(exePath)})."
             : secErr;
 
+        HardwareCompatibility = HardwareCompatibilityGate.EvaluateLive(acceptedBiosVersion: s7.AcceptedBiosVersion);
+        if (!HardwareCompatibility.IsVerified)
+            _govLogger.WriteExecutionNote($"[HW_GATE] {HardwareCompatibility.StatusReason}");
+        else if (HardwareCompatibility.BiosAcceptedByUser || HardwareCompatibility.BiosDiffersFromTested)
+            _startupAlertWarningText = HardwareCompatibility.StatusReason;
+
         _autoArm = new DeferredAutoArmController(
             enabled: AutoArmOnLaunchEnabled,
-            isAdmin: IsAdmin,
+            isAdmin: CanWriteHardware,
             bootLoopBreakerTripped: BootLoopBreakerTripped);
 
-        Coordinator = new AppCoordinator(settings, reconciler, watchdog, wdStatePath);
+        Coordinator = new AppCoordinator(
+            settings,
+            reconciler,
+            watchdog,
+            wdStatePath,
+            hardwareWritesAllowed: HardwareCompatibility.IsVerified,
+            hardwareCompatibility: HardwareCompatibility);
         SyncThermalGuardTier();
         _watchdogHeartbeatTimer = new System.Threading.Timer(_ => TouchWatchdogHeartbeat(), null, 500, 500);
 
@@ -331,9 +347,39 @@ public sealed class AppShellRuntime : IDisposable
 
     public void SetForensicsAlert(string? alertText) => _forensicsAlertWarningText = alertText;
 
+    public void AcceptCurrentBiosRisk()
+    {
+        if (!IsAdmin)
+        {
+            ToastRaised?.Invoke("Run as Administrator to accept BIOS risk.");
+            return;
+        }
+        if (!HardwareCompatibility.RequiresBiosAcceptance)
+            return;
+
+        string bios = HardwareCompatibility.Identity.BiosVersion?.Trim() ?? string.Empty;
+        if (string.IsNullOrEmpty(bios))
+        {
+            ToastRaised?.Invoke("Cannot accept BIOS risk: BIOS version could not be read.");
+            return;
+        }
+
+        AppSettingsStore.SaveStage7SettingsOnly(s => s with { AcceptedBiosVersion = bios });
+        HardwareCompatibility = HardwareCompatibilityGate.Evaluate(
+            HardwareCompatibility.Identity,
+            HardwareCompatibilityGate.VerifiedModels,
+            acceptedBiosVersion: bios);
+        Coordinator.UpdateHardwareCompatibility(HardwareCompatibility);
+        _startupAlertWarningText = HardwareCompatibility.StatusReason;
+        _govLogger.WriteExecutionNote($"[HW_GATE] User explicitly accepted risk for BIOS '{bios}'.");
+        ToastRaised?.Invoke($"Accepted risk for BIOS '{bios}' (remembered for this version only).");
+        if (LatestSnapshot != null)
+            TelemetryUpdated?.Invoke(LatestSnapshot);
+    }
+
     public void ReclaimManagedPlan()
     {
-        if (!IsAdmin || !_managingPowerPlan) return;
+        if (!CanWriteHardware || !_managingPowerPlan) return;
         bool onAc = _powerCtrl.IsOnAcPower() ?? true;
         PlanEnsureResult ensure = Coordinator.EnableManagedPlan(
             Coordinator.Settings.BasePlanName, onAc, DateTime.UtcNow, out ReconcileResult capRes);
@@ -639,14 +685,17 @@ public sealed class AppShellRuntime : IDisposable
 
     public ChargeWriteResult ApplyBatteryChargeLimit(int? stopPercent)
     {
-        if (!IsAdmin)
+        if (!CanWriteHardware)
         {
+            string reason = !IsHardwareVerified
+                ? HardwareCompatibility.StatusReason
+                : "Run as Administrator to change battery charge limit.";
             var denied = new ChargeWriteResult(
                 false, false,
                 stopPercent.HasValue ? GigabyteWmiWriter.ChargePolicyCustomStop : GigabyteWmiWriter.ChargePolicyFull,
                 stopPercent.HasValue ? (byte)Math.Clamp(stopPercent.Value, 50, 95) : GigabyteWmiWriter.FullCapacityStopArg,
                 null, null,
-                "Run as Administrator to change battery charge limit.");
+                reason);
             LastChargeWriteResult = denied;
             ToastRaised?.Invoke(denied.Message);
             return denied;
@@ -663,9 +712,9 @@ public sealed class AppShellRuntime : IDisposable
     public bool ToggleManagedPowerPlan(string? basePlanName, out string? error)
     {
         error = null;
-        if (!IsAdmin)
+        if (!CanWriteHardware)
         {
-            error = "Run as Administrator to manage power plan.";
+            error = !IsHardwareVerified ? HardwareCompatibility.StatusReason : "Run as Administrator to manage power plan.";
             LastPlanStatusText = error;
             ToastRaised?.Invoke(error);
             return false;
@@ -723,9 +772,9 @@ public sealed class AppShellRuntime : IDisposable
     public bool RecloneManagedPowerPlan(string? basePlanName, out string? summary)
     {
         summary = null;
-        if (!IsAdmin)
+        if (!CanWriteHardware)
         {
-            summary = "Run as Administrator to re-clone power plan.";
+            summary = !IsHardwareVerified ? HardwareCompatibility.StatusReason : "Run as Administrator to re-clone power plan.";
             LastPlanStatusText = summary;
             ToastRaised?.Invoke(summary);
             return false;
@@ -779,9 +828,9 @@ public sealed class AppShellRuntime : IDisposable
 
     public void ApplyRuntimeCpuCaps(int acE, int acP, int dcE, int dcP)
     {
-        if (!IsAdmin)
+        if (!CanWriteHardware)
         {
-            ToastRaised?.Invoke("Run as Administrator to apply CPU frequency caps.");
+            ToastRaised?.Invoke(!IsHardwareVerified ? HardwareCompatibility.StatusReason : "Run as Administrator to apply CPU frequency caps.");
             return;
         }
         var acCaps = new CpuFreqCapProfile(Math.Max(0, acE), Math.Max(0, acP));
@@ -921,6 +970,11 @@ public sealed class AppShellRuntime : IDisposable
 
     private bool RequireAdminForProfileWrite(string actionLabel)
     {
+        if (!IsHardwareVerified)
+        {
+            ToastRaised?.Invoke($"{actionLabel} refused — {HardwareCompatibility.StatusReason}");
+            return false;
+        }
         if (IsAdmin) return true;
         ToastRaised?.Invoke($"Run as Administrator to change {actionLabel}.");
         return false;
@@ -1065,9 +1119,11 @@ public sealed class AppShellRuntime : IDisposable
     public bool ArmGovernor(out string? error)
     {
         error = null;
-        if (!IsAdmin)
+        if (!CanWriteHardware)
         {
-            error = "Run AorusControl as Administrator to enable Governor Actions.";
+            error = !IsHardwareVerified
+                ? HardwareCompatibility.StatusReason
+                : "Run AorusControl as Administrator to enable Governor Actions.";
             _govAlertWarningText = error;
             return false;
         }
@@ -1853,7 +1909,7 @@ public sealed class AppShellRuntime : IDisposable
     private void RunBootPlanRecoveryOnStartup()
     {
         BootPlanRecoveryResult res = BootPlanRecoveryService.RecoverIfNeeded(
-            Coordinator.Settings, IsAdmin, new LiveBootPlanRecoveryOps(_powerCtrl));
+            Coordinator.Settings, CanWriteHardware, new LiveBootPlanRecoveryOps(_powerCtrl));
         LastBootRecoveryResult = res;
         BootRecoveryStatusText = res.Summary;
         foreach (string n in res.Notes)
@@ -1898,6 +1954,12 @@ public sealed class AppShellRuntime : IDisposable
 
     public void EnableAutostartTask()
     {
+        if (!IsHardwareVerified)
+        {
+            AutostartStatusText = HardwareCompatibility.StatusReason;
+            ToastRaised?.Invoke(HardwareCompatibility.StatusReason);
+            return;
+        }
         string exePath = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "AorusControl.App.exe");
         AutostartTaskOpResult res = AutostartTaskService.Register(
             exePath, AutostartStartMinimized, IsAdmin, new LiveSchtasksRunner(), requireProgramFilesPrefix: true);
@@ -1951,6 +2013,11 @@ public sealed class AppShellRuntime : IDisposable
 
     public void SetAutoArmOnLaunch(bool enabled)
     {
+        if (enabled && !IsHardwareVerified)
+        {
+            ToastRaised?.Invoke(HardwareCompatibility.StatusReason);
+            return;
+        }
         AutoArmOnLaunchEnabled = enabled;
         AppSettingsStore.SaveStage7SettingsOnly(s => s with { AutoArmGovernorOnLaunch = enabled });
         if (!enabled)

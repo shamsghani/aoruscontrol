@@ -244,6 +244,21 @@ internal static class Program
         if (sampleCpuTemp)
             return RunSampleCpuTemp(sampleCount, noNvml);
 
+        bool isWriteCommand = setChargeFull || setChargeLimit.HasValue ||
+                              testFanWatchdog || testEcWatchdog || probeWmiCoupling || restoreDynamicBoost ||
+                              gpuSweep || verifyCpuCaps || testPowerWatchdog || reclonePlan ||
+                              verifyGpuLock || testGpuWatchdog || testGpuPowerLimit;
+        if (isWriteCommand)
+        {
+            string? acceptedBios = AppSettingsStore.LoadV2().Stage7?.AcceptedBiosVersion;
+            HardwareCompatibilityResult compat = HardwareCompatibilityGate.EvaluateLive(acceptedBiosVersion: acceptedBios);
+            if (!HardwareCompatibilityGate.TryAllowCliWrite(compat, string.Join(" ", args), out string refusal))
+            {
+                Console.Error.WriteLine(refusal);
+                return 3;
+            }
+        }
+
         if (setChargeFull || setChargeLimit.HasValue)
             return RunSetCharge(setChargeLimit, setChargeFull);
 
@@ -362,9 +377,13 @@ internal static class Program
 
         if (once)
         {
+            string? acceptedBios = AppSettingsStore.LoadV2().Stage7?.AcceptedBiosVersion;
+            HardwareCompatibilityResult hwCompat = HardwareCompatibilityGate.EvaluateLive(acceptedBiosVersion: acceptedBios);
             TelemetrySnapshot snap = Capture(wmi, nvml, powerReader, clockReader, hwinfoReader, companionDetector, guard);
             logger.Write(snap);
             PrintSnapshotBlock(snap, wmi);
+            Console.WriteLine();
+            Console.WriteLine($"[Hardware Gate] {hwCompat.BadgeText}: {hwCompat.StatusReason}");
             return 0;
         }
 
