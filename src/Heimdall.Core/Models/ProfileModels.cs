@@ -461,7 +461,7 @@ public static class SetupPresetCatalog
         {
             Id = "daily",
             Name = "Daily",
-            PowerProfile = PowerProfileId.Performance,
+            PowerProfile = PowerProfileId.Balanced,
             FanProfile = FanProfileMode.Normal,
             FixedFanDuty = AppSettingsV2.DefaultFixedFanDuty,
             PerformanceDisableDynamicBoost = false,

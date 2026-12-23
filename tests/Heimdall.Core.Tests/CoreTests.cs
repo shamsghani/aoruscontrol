@@ -6208,7 +6208,7 @@ internal static class Program
         List<SetupPreset> defaults = SetupPresetCatalog.CreateDefaults();
 
         AssertEqual("daily", SetupPresetCatalog.FindMatchingSetupId(
-            defaults, PowerProfileId.Performance, FanProfileMode.Normal, 180, false, false, true, false, false));
+            defaults, PowerProfileId.Balanced, FanProfileMode.Normal, 180, false, false, true, false, false));
 
         // Different unused FixedFanDuty still matches Normal setup
         AssertEqual("gaming-balanced", SetupPresetCatalog.FindMatchingSetupId(
