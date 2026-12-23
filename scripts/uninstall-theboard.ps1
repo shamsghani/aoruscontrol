@@ -25,8 +25,16 @@ if ($running.Count -gt 0) {
 }
 
 $taskName = "\TheBoard\TheBoardElevatedAutostart"
-$deleteOut = & schtasks.exe /Delete /TN $taskName /F 2>&1
-if ($LASTEXITCODE -eq 0) {
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+try {
+    $deleteOut = & schtasks.exe /Delete /TN $taskName /F 2>&1
+    $deleteRc = $LASTEXITCODE
+}
+finally {
+    $ErrorActionPreference = $prevEap
+}
+if ($deleteRc -eq 0) {
     Write-Host "Removed scheduled task: $taskName"
 }
 else {
@@ -35,7 +43,7 @@ else {
         Write-Host "Scheduled task already absent: $taskName"
     }
     else {
-        Write-Warning "schtasks /Delete returned exit ${LASTEXITCODE}: $msg"
+        Write-Warning "schtasks /Delete returned exit ${deleteRc}: $msg"
     }
 }
 
