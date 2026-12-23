@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+    <StartupObject>TheBoard.App.Program</StartupObject>
+    <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\TheBoard.Core\TheBoard.Core.csproj" />
+    <ProjectReference Include="..\TheBoard.Failsafe\TheBoard.Failsafe.csproj" ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
+  <Target Name="CopyFailsafeSibling" AfterTargets="Build">
+    <PropertyGroup>
+      <WatchdogOutDir>..\TheBoard.Failsafe\bin\$(Configuration)\$(TargetFramework)\</WatchdogOutDir>
+    </PropertyGroup>
+    <ItemGroup>
+      <WatchdogSiblingFiles Include="$(WatchdogOutDir)theboard-failsafe.exe" Condition="Exists('$(WatchdogOutDir)theboard-failsafe.exe')" />
+      <WatchdogSiblingFiles Include="$(WatchdogOutDir)theboard-failsafe.dll" Condition="Exists('$(WatchdogOutDir)theboard-failsafe.dll')" />
+      <WatchdogSiblingFiles Include="$(WatchdogOutDir)theboard-failsafe.runtimeconfig.json" Condition="Exists('$(WatchdogOutDir)theboard-failsafe.runtimeconfig.json')" />
+      <WatchdogSiblingFiles Include="$(WatchdogOutDir)theboard-failsafe.deps.json" Condition="Exists('$(WatchdogOutDir)theboard-failsafe.deps.json')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(WatchdogSiblingFiles)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>
