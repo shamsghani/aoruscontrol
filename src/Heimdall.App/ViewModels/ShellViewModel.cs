@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Windows.Input;
 using Heimdall.Core.Models;
 using Heimdall.Core.Services;
@@ -11,6 +12,33 @@ public enum WorkstationPage
     ThermalSafety,
     TelemetryLogs,
     PowerBattery
+}
+
+public sealed class SetupPresetItemViewModel : ObservableObject
+{
+    private string _name = string.Empty;
+    private string _summaryTag = string.Empty;
+    private string _tooltip = string.Empty;
+    private bool _isBuiltIn;
+    private bool _isActive;
+    private bool _isArmedSetup;
+
+    public string Id { get; init; } = string.Empty;
+    public string Name { get => _name; set => SetProperty(ref _name, value); }
+    public string SummaryTag { get => _summaryTag; set => SetProperty(ref _summaryTag, value); }
+    public string Tooltip { get => _tooltip; set => SetProperty(ref _tooltip, value); }
+    public bool IsBuiltIn
+    {
+        get => _isBuiltIn;
+        set
+        {
+            if (SetProperty(ref _isBuiltIn, value))
+                OnPropertyChanged(nameof(CanDelete));
+        }
+    }
+    public bool CanDelete => !IsBuiltIn;
+    public bool IsActive { get => _isActive; set => SetProperty(ref _isActive, value); }
+    public bool IsArmedSetup { get => _isArmedSetup; set => SetProperty(ref _isArmedSetup, value); }
 }
 
 /// <summary>
@@ -60,6 +88,10 @@ public sealed class ShellViewModel : ObservableObject
     private bool _hasAnyActiveOverride;
     private bool _testSessionBannerVisible;
     private string _testSessionBannerText = string.Empty;
+    private bool _isSavingSetup;
+    private string _newSetupName = string.Empty;
+
+    public ObservableCollection<SetupPresetItemViewModel> SetupPresets { get; } = new();
 
     public OverviewViewModel Overview { get; } = new();
     public ProfilesViewModel Profiles { get; }
@@ -175,8 +207,15 @@ public sealed class ShellViewModel : ObservableObject
     public bool HasAnyActiveOverride { get => _hasAnyActiveOverride; set => SetProperty(ref _hasAnyActiveOverride, value); }
     public bool TestSessionBannerVisible { get => _testSessionBannerVisible; set => SetProperty(ref _testSessionBannerVisible, value); }
     public string TestSessionBannerText { get => _testSessionBannerText; set => SetProperty(ref _testSessionBannerText, value); }
+    public bool IsSavingSetup { get => _isSavingSetup; set => SetProperty(ref _isSavingSetup, value); }
+    public string NewSetupName { get => _newSetupName; set => SetProperty(ref _newSetupName, value); }
 
     public ICommand ExitTestSessionCommand { get; }
+    public ICommand ApplySetupCommand { get; }
+    public ICommand ToggleSaveSetupCommand { get; }
+    public ICommand ConfirmSaveSetupCommand { get; }
+    public ICommand CancelSaveSetupCommand { get; }
+    public ICommand DeleteSetupCommand { get; }
 
     public ICommand SelectPageCommand { get; }
     public ICommand MarkEventCommand { get; }
@@ -235,7 +274,10 @@ public sealed class ShellViewModel : ObservableObject
         Action<bool>? onSetStartMinimized = null,
         Action<bool>? onSetAutoArmOnLaunch = null,
         Action? onResetBootLoopBreaker = null,
-        Action? onAcceptBiosRisk = null)
+        Action? onAcceptBiosRisk = null,
+        Action<string>? onApplySetup = null,
+        Action<string>? onSaveSetup = null,
+        Action<string>? onDeleteSetup = null)
     {
         Profiles = new ProfilesViewModel(onSelectPower, onSelectFan, onApplyFixedDuty, onToggleDynBoostOff, onRefreshCurve);
         ThermalSafety = new ThermalSafetyViewModel(
@@ -265,6 +307,36 @@ public sealed class ShellViewModel : ObservableObject
         RelaunchAdminCommand = new RelayCommand(onRelaunchAdmin);
         SafeExitCommand = new RelayCommand(onSafeExit);
         AcceptBiosRiskCommand = new RelayCommand(onAcceptBiosRisk ?? (() => { }));
+        ApplySetupCommand = new RelayCommand(p =>
+        {
+            if (p is string id && !string.IsNullOrWhiteSpace(id))
+                onApplySetup?.Invoke(id);
+        });
+        ToggleSaveSetupCommand = new RelayCommand(() =>
+        {
+            IsSavingSetup = !IsSavingSetup;
+            if (IsSavingSetup)
+                NewSetupName = string.Empty;
+        });
+        ConfirmSaveSetupCommand = new RelayCommand(() =>
+        {
+            string name = (NewSetupName ?? string.Empty).Trim();
+            if (string.IsNullOrWhiteSpace(name))
+                return;
+            IsSavingSetup = false;
+            NewSetupName = string.Empty;
+            onSaveSetup?.Invoke(name);
+        });
+        CancelSaveSetupCommand = new RelayCommand(() =>
+        {
+            IsSavingSetup = false;
+            NewSetupName = string.Empty;
+        });
+        DeleteSetupCommand = new RelayCommand(p =>
+        {
+            if (p is string id && !string.IsNullOrWhiteSpace(id))
+                onDeleteSetup?.Invoke(id);
+        });
     }
 
     public void UpdateFromSnapshot(
@@ -502,5 +574,66 @@ public sealed class ShellViewModel : ObservableObject
             settings.SelectedPowerProfile != PowerProfileId.Performance ||
             settings.SelectedFanProfile != FanProfileMode.Normal ||
             settings.PerformanceDisableDynamicBoost;
+
+        SyncSetupPresets(settings, isGovernorArmed, csvLogging, govLogging);
+    }
+
+    private void SyncSetupPresets(AppSettingsV2 settings, bool isGovernorArmed, bool csvLogging, bool govLogging)
+    {
+        List<SetupPreset> list = SetupPresetCatalog.SanitizeList(settings.Setups);
+        string? activeId = SetupPresetCatalog.FindMatchingSetupId(
+            list,
+            settings.SelectedPowerProfile,
+            settings.SelectedFanProfile,
+            settings.FixedFanDuty,
+            settings.PerformanceDisableDynamicBoost,
+            isGovernorArmed,
+            settings.FanReleaseLadder.Enabled,
+            csvLogging,
+            govLogging);
+
+        bool idsMatch = SetupPresets.Count == list.Count;
+        if (idsMatch)
+        {
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (!string.Equals(SetupPresets[i].Id, list[i].Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    idsMatch = false;
+                    break;
+                }
+            }
+        }
+
+        if (!idsMatch)
+        {
+            SetupPresets.Clear();
+            foreach (SetupPreset s in list)
+            {
+                SetupPresets.Add(new SetupPresetItemViewModel
+                {
+                    Id = s.Id,
+                    Name = s.Name,
+                    SummaryTag = s.SummaryTag,
+                    Tooltip = s.TooltipSummary,
+                    IsBuiltIn = s.IsBuiltIn,
+                    IsArmedSetup = s.ArmGovernor,
+                    IsActive = activeId != null && string.Equals(s.Id, activeId, StringComparison.OrdinalIgnoreCase)
+                });
+            }
+            return;
+        }
+
+        for (int i = 0; i < list.Count; i++)
+        {
+            SetupPreset s = list[i];
+            SetupPresetItemViewModel vm = SetupPresets[i];
+            vm.Name = s.Name;
+            vm.SummaryTag = s.SummaryTag;
+            vm.Tooltip = s.TooltipSummary;
+            vm.IsBuiltIn = s.IsBuiltIn;
+            vm.IsArmedSetup = s.ArmGovernor;
+            vm.IsActive = activeId != null && string.Equals(s.Id, activeId, StringComparison.OrdinalIgnoreCase);
+        }
     }
 }

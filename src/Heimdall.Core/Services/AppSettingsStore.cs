@@ -142,6 +142,19 @@ public static class AppSettingsStore
         SaveV2(existing with { Stage7 = updated }, target);
     }
 
+    public static List<SetupPreset> SaveSetupsOnly(
+        Func<List<SetupPreset>, List<SetupPreset>> updater,
+        string? path = null)
+    {
+        ArgumentNullException.ThrowIfNull(updater);
+        string target = string.IsNullOrWhiteSpace(path) ? DefaultPath : path;
+        AppSettingsV2 existing = LoadV2(target);
+        List<SetupPreset> current = SetupPresetCatalog.SanitizeList(existing.Setups);
+        List<SetupPreset> updated = SetupPresetCatalog.SanitizeList(updater(current));
+        SaveV2(existing with { Setups = updated }, target);
+        return updated;
+    }
+
     public static CpuCapConfig Load(string? path = null) => LoadV2(path).ToLegacyCpuCapConfig();
 
     public static void Save(CpuCapConfig config, string? path = null)

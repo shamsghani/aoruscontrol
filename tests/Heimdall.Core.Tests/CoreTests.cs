@@ -158,6 +158,10 @@ internal static class Program
         Run("HardwareCompatibilityGate_CliWriteGuardHelperBlocksUnverifiedAndAllowsVerified", HardwareCompatibilityGate_CliWriteGuardHelperBlocksUnverifiedAndAllowsVerified);
         Run("HardwareCompatibilityGate_LocksWritesOnBiosMismatchUntilAcceptedPerVersion", HardwareCompatibilityGate_LocksWritesOnBiosMismatchUntilAcceptedPerVersion);
         Run("AppCoordinator_LocksOnUnacceptedBiosMismatchAndUnlocksAfterExplicitAcceptance", AppCoordinator_LocksOnUnacceptedBiosMismatchAndUnlocksAfterExplicitAcceptance);
+        Run("AppSettingsV2_SetupPresetsDefaultsSanitizeAndIsolatedSave", AppSettingsV2_SetupPresetsDefaultsSanitizeAndIsolatedSave);
+        Run("SetupPresetCatalog_FindMatchingSetupId_DetectsExactMatchAndClearsOnDrift", SetupPresetCatalog_FindMatchingSetupId_DetectsExactMatchAndClearsOnDrift);
+        Run("AppCoordinator_ApplySetupBundle_AppliesAtomicallyAndRespectsSafetyFloor", AppCoordinator_ApplySetupBundle_AppliesAtomicallyAndRespectsSafetyFloor);
+        Run("AppCoordinator_ApplySetupBundle_BlockedWhenHardwareUnverified", AppCoordinator_ApplySetupBundle_BlockedWhenHardwareUnverified);
 
         Console.WriteLine();
         Console.WriteLine($"Tests complete: {_passed} passed, {_failed} failed.");
@@ -6143,6 +6147,155 @@ internal static class Program
             coord.UpdateHardwareCompatibility(unlocked);
             AssertTrue(coord.HardwareWritesAllowed, "Writes unlock after explicit FF5 acceptance");
             AssertTrue(coord.SetBatteryChargeLimit(60).Success, "Charge write succeeds once FF5 accepted");
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, true); } catch { /* ignore */ }
+        }
+    }
+
+    private static void AppSettingsV2_SetupPresetsDefaultsSanitizeAndIsolatedSave()
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"heimdall-setups-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            string settingsPath = Path.Combine(tmp, "heimdall-settings.json");
+            AppSettingsV2 initial = AppSettingsV2.CreateDefault() with { SelectedPowerProfile = PowerProfileId.Cool };
+            AssertEqual(4, initial.Setups.Count, "Default 4 built-in setups");
+            AssertTrue(initial.Setups.All(s => s.IsBuiltIn), "All default setups marked built-in");
+            AppSettingsStore.SaveV2(initial, settingsPath);
+
+            // Isolated SaveSetupsOnly preserves SelectedPowerProfile & sanitizes out-of-range fields
+            List<SetupPreset> saved = AppSettingsStore.SaveSetupsOnly(list =>
+            {
+                list.Add(new SetupPreset
+                {
+                    Id = "cyberpunk-log",
+                    Name = "  Cyberpunk Long Recording Name Over Limit  ",
+                    PowerProfile = PowerProfileId.Balanced,
+                    FanProfile = FanProfileMode.Fixed,
+                    FixedFanDuty = 999,
+                    PerformanceDisableDynamicBoost = true, // must clear since Balanced != Performance
+                    ArmGovernor = true,
+                    FanReleaseLadderEnabled = false,
+                    EnableCsvLogging = true,
+                    EnableGovernorLogging = true,
+                    IsBuiltIn = false
+                });
+                return list;
+            }, settingsPath);
+
+            AssertEqual(5, saved.Count);
+            SetupPreset custom = saved[4];
+            AssertEqual(SetupPreset.MaxNameLength, custom.Name.Length, "Name truncated to max length");
+            AssertEqual(AppSettingsV2.MaxFixedFanDuty, custom.FixedFanDuty, "Fixed duty clamped to 229");
+            AssertTrue(!custom.PerformanceDisableDynamicBoost, "DynBoostOff cleared on non-Performance");
+            AssertTrue(custom.SummaryTag.EndsWith("·REC"), "SummaryTag reflects logging");
+
+            AppSettingsV2 reloaded = AppSettingsStore.LoadV2(settingsPath);
+            AssertEqual(PowerProfileId.Cool, reloaded.SelectedPowerProfile, "Isolated save preserves SelectedPowerProfile");
+            AssertEqual(5, reloaded.Setups.Count);
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, true); } catch { /* ignore */ }
+        }
+    }
+
+    private static void SetupPresetCatalog_FindMatchingSetupId_DetectsExactMatchAndClearsOnDrift()
+    {
+        List<SetupPreset> defaults = SetupPresetCatalog.CreateDefaults();
+
+        AssertEqual("daily", SetupPresetCatalog.FindMatchingSetupId(
+            defaults, PowerProfileId.Performance, FanProfileMode.Normal, 180, false, false, true, false, false));
+
+        // Different unused FixedFanDuty still matches Normal setup
+        AssertEqual("gaming-balanced", SetupPresetCatalog.FindMatchingSetupId(
+            defaults, PowerProfileId.Balanced, FanProfileMode.Normal, 200, false, true, true, false, false));
+
+        // Drift: CSV logging toggled on -> no match
+        AssertEqual(null, SetupPresetCatalog.FindMatchingSetupId(
+            defaults, PowerProfileId.Balanced, FanProfileMode.Normal, 180, false, true, true, true, false));
+
+        // Drift: Fan mode changed to Fixed -> no match
+        AssertEqual(null, SetupPresetCatalog.FindMatchingSetupId(
+            defaults, PowerProfileId.Performance, FanProfileMode.Fixed, 180, false, true, true, false, false));
+
+        // Drift: Ladder disabled while armed -> no match
+        AssertEqual(null, SetupPresetCatalog.FindMatchingSetupId(
+            defaults, PowerProfileId.Performance, FanProfileMode.Normal, 180, false, true, false, false, false));
+
+        // Silent matches Efficiency + Quiet + Log-Only
+        AssertEqual("silent", SetupPresetCatalog.FindMatchingSetupId(
+            defaults, PowerProfileId.Efficiency, FanProfileMode.Quiet, 180, false, false, true, false, false));
+    }
+
+    private static void AppCoordinator_ApplySetupBundle_AppliesAtomicallyAndRespectsSafetyFloor()
+    {
+        var adapter = new FakeReconcilerAdapter();
+        var wdCtrl = new FakeWatchdogController();
+        string tmp = Path.Combine(Path.GetTempPath(), $"heimdall-setup-coord-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            using var rec = new HardwareReconciler(adapter, mutexName: null);
+            var wd = new WatchdogSupervisor(wdCtrl, Path.Combine(tmp, "wd.json"), Path.Combine(tmp, "wd.txt"), "mock-wd.exe", 1234, DateTime.UtcNow);
+            using var coord = new AppCoordinator(AppSettingsV2.CreateDefault(), rec, wd, Path.Combine(tmp, "wd.json"));
+
+            var custom = new SetupPreset
+            {
+                Id = "quiet-perf-test",
+                Name = "Quiet Perf",
+                PowerProfile = PowerProfileId.Performance,
+                FanProfile = FanProfileMode.Quiet, // blocked on Performance by safety floor
+                FixedFanDuty = 200,
+                PerformanceDisableDynamicBoost = true,
+                ArmGovernor = false,
+                FanReleaseLadderEnabled = false,
+                IsBuiltIn = false
+            };
+
+            AssertTrue(coord.ApplySetupBundle(custom, out string? err), $"ApplySetupBundle failed: {err}");
+            AssertEqual(PowerProfileId.Performance, coord.Settings.SelectedPowerProfile);
+            AssertEqual(FanProfileMode.Quiet, coord.Settings.SelectedFanProfile);
+            AssertEqual(200, coord.Settings.FixedFanDuty);
+            AssertTrue(coord.Settings.PerformanceDisableDynamicBoost, "DynBoostOff enabled on Performance");
+            AssertTrue(!coord.Settings.FanReleaseLadder.Enabled, "Ladder disabled from setup");
+
+            // Safety floor still blocks Quiet on Performance during Tick
+            var ec = new EcTelemetry { IsAvailable = true, CpuTempC = 55, GpuTempC = 45 };
+            var gpu = new GpuTelemetry { IsAvailable = true, TempC = 44 };
+            CoordinatorTickResult tick = coord.Tick(DateTime.UtcNow, ec, gpu, null, ec, gpu, null, true, false, false);
+            AssertEqual(FanProfileMode.Normal, tick.FanSafety.EffectiveMode, "Safety floor blocks Quiet on Performance");
+            AssertTrue(tick.FanSafety.StaticFloorApplied, "Static floor applied");
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, true); } catch { /* ignore */ }
+        }
+    }
+
+    private static void AppCoordinator_ApplySetupBundle_BlockedWhenHardwareUnverified()
+    {
+        var adapter = new FakeReconcilerAdapter();
+        var wdCtrl = new FakeWatchdogController();
+        string tmp = Path.Combine(Path.GetTempPath(), $"heimdall-setup-ro-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            var unverified = HardwareCompatibilityGate.Evaluate(new DmiSystemIdentity("OTHER", "UNKNOWN LAPTOP", "SKU", "1.0"));
+            using var rec = new HardwareReconciler(adapter, mutexName: null);
+            var wd = new WatchdogSupervisor(wdCtrl, Path.Combine(tmp, "wd.json"), Path.Combine(tmp, "wd.txt"), "mock-wd.exe", 1234, DateTime.UtcNow);
+            using var coord = new AppCoordinator(
+                AppSettingsV2.CreateDefault(), rec, wd, Path.Combine(tmp, "wd.json"),
+                hardwareWritesAllowed: unverified.IsVerified,
+                hardwareCompatibility: unverified);
+
+            var preset = SetupPresetCatalog.CreateDefaults().First(s => s.Id == "gaming-balanced");
+            AssertTrue(!coord.ApplySetupBundle(preset, out string? err), "Must refuse on unverified hardware");
+            AssertTrue(!string.IsNullOrWhiteSpace(err), "Refusal reason must be non-empty");
+            AssertEqual(PowerProfileId.Performance, coord.Settings.SelectedPowerProfile, "Settings unchanged on refusal");
         }
         finally
         {

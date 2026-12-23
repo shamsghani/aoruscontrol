@@ -178,7 +178,10 @@ public partial class SwissBlueprintWindow : Window
             onSetStartMinimized: m => { _runtime.SetStartMinimized(m); RefreshLogsHeaderNow(); },
             onSetAutoArmOnLaunch: a => { _runtime.SetAutoArmOnLaunch(a); RefreshLogsHeaderNow(); },
             onResetBootLoopBreaker: () => { _runtime.ResetBootLoopBreaker(); RefreshLogsHeaderNow(); },
-            onAcceptBiosRisk: () => { _runtime.AcceptCurrentBiosRisk(); RefreshLogsHeaderNow(); });
+            onAcceptBiosRisk: () => { _runtime.AcceptCurrentBiosRisk(); RefreshLogsHeaderNow(); },
+            onApplySetup: id => _runtime.ApplySetupPreset(id),
+            onSaveSetup: name => _runtime.SaveCurrentAsSetup(name),
+            onDeleteSetup: id => _runtime.DeleteSetupPreset(id));
         DataContext = _vm;
 
         _toastTimer.Tick += (_, _) =>

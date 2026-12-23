@@ -178,6 +178,113 @@
                             </DockPanel>
                         </Button>
 
+                        <!-- Quick Setups (1-Click Full-Stack Presets) -->
+                        <Border Background="{StaticResource BpRailHeaderBrush}" BorderBrush="{StaticResource BpRailBorderBrush}" BorderThickness="1" Padding="8" Margin="0,0,0,10">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,6">
+                                    <Button DockPanel.Dock="Right" Content="+ Save" Command="{Binding ToggleSaveSetupCommand}"
+                                            Background="#1E293B" Foreground="#7DD3FC" BorderBrush="#475569" BorderThickness="1"
+                                            FontFamily="Cascadia Mono, Consolas" FontSize="9" FontWeight="Bold" Padding="5,1" Cursor="Hand" />
+                                    <TextBlock Text="QUICK SETUPS" Style="{StaticResource BpMonoText}" Foreground="#94A3B8" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
+                                </DockPanel>
+
+                                <!-- Inline Save Current as Setup -->
+                                <Grid Margin="0,0,0,6" Visibility="{Binding IsSavingSetup, Converter={StaticResource BoolToVis}}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0" Text="{Binding NewSetupName, UpdateSourceTrigger=PropertyChanged}"
+                                             Background="#0F172A" Foreground="#F1F5F9" CaretBrush="#7DD3FC"
+                                             BorderBrush="#38BDF8" BorderThickness="1"
+                                             FontFamily="Cascadia Mono, Consolas" FontSize="10" Padding="4,2" MaxLength="24" />
+                                    <Button Grid.Column="1" Content="Save" Command="{Binding ConfirmSaveSetupCommand}"
+                                            Background="#0284C7" Foreground="#FFFFFF" BorderThickness="0"
+                                            FontFamily="Cascadia Mono, Consolas" FontSize="9" FontWeight="Bold" Padding="6,2" Margin="4,0,0,0" Cursor="Hand" />
+                                    <Button Grid.Column="2" Content="×" Command="{Binding CancelSaveSetupCommand}"
+                                            Background="#334155" Foreground="#E2E8F0" BorderThickness="0"
+                                            FontFamily="Cascadia Mono, Consolas" FontSize="10" FontWeight="Bold" Padding="5,1" Margin="3,0,0,0" Cursor="Hand" />
+                                </Grid>
+
+                                <ItemsControl ItemsSource="{Binding SetupPresets}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <UniformGrid Columns="2" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="2">
+                                                <Button Command="{Binding DataContext.ApplySetupCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding Id}"
+                                                        ToolTip="{Binding Tooltip}"
+                                                        Cursor="Hand" Padding="6,4" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center">
+                                                    <Button.Style>
+                                                        <Style TargetType="Button">
+                                                            <Setter Property="Background" Value="#0F172A" />
+                                                            <Setter Property="BorderBrush" Value="#334155" />
+                                                            <Setter Property="BorderThickness" Value="1" />
+                                                            <Setter Property="Template">
+                                                                <Setter.Value>
+                                                                    <ControlTemplate TargetType="Button">
+                                                                        <Border Background="{TemplateBinding Background}"
+                                                                                BorderBrush="{TemplateBinding BorderBrush}"
+                                                                                BorderThickness="{TemplateBinding BorderThickness}"
+                                                                                Padding="{TemplateBinding Padding}">
+                                                                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                                                                        </Border>
+                                                                    </ControlTemplate>
+                                                                </Setter.Value>
+                                                            </Setter>
+                                                            <Style.Triggers>
+                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                    <Setter Property="Background" Value="#1E293B" />
+                                                                    <Setter Property="BorderBrush" Value="#64748B" />
+                                                                </Trigger>
+                                                                <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                                                    <Setter Property="Background" Value="#0C4A6E" />
+                                                                    <Setter Property="BorderBrush" Value="#38BDF8" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Button.Style>
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding Name}" Style="{StaticResource BpMonoText}" Foreground="#F1F5F9"
+                                                                   FontSize="10" FontWeight="Bold" TextTrimming="CharacterEllipsis" Margin="0,0,10,1" />
+                                                        <TextBlock Text="{Binding SummaryTag}" FontSize="8" FontWeight="Bold" TextTrimming="CharacterEllipsis">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock" BasedOn="{StaticResource BpMonoText}">
+                                                                    <Setter Property="Foreground" Value="#94A3B8" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsArmedSetup}" Value="True">
+                                                                            <Setter Property="Foreground" Value="#34D399" />
+                                                                        </DataTrigger>
+                                                                        <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                                                            <Setter Property="Foreground" Value="#BAE6FD" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button Content="×" ToolTip="Delete custom setup"
+                                                        Visibility="{Binding CanDelete, Converter={StaticResource BoolToVis}}"
+                                                        Command="{Binding DataContext.DeleteSetupCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding Id}"
+                                                        HorizontalAlignment="Right" VerticalAlignment="Top"
+                                                        Background="Transparent" Foreground="#94A3B8" BorderThickness="0"
+                                                        FontFamily="Cascadia Mono, Consolas" FontSize="10" FontWeight="Bold"
+                                                        Padding="3,0" Margin="0,1,2,0" Cursor="Hand" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+
                         <!-- Persistent Trust Links Card -->
                         <Border Background="{StaticResource BpRailHeaderBrush}" BorderBrush="{StaticResource BpRailBorderBrush}" BorderThickness="1" Padding="10">
                             <StackPanel>

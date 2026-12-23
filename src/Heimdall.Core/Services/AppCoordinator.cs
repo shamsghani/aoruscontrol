@@ -183,6 +183,29 @@ public sealed class AppCoordinator : IDisposable
         Governor.UpdateConfig(sanitized);
     }
 
+    public bool ApplySetupBundle(SetupPreset preset, out string? error)
+    {
+        ArgumentNullException.ThrowIfNull(preset);
+        if (!HardwareWritesAllowed)
+        {
+            error = WriteRefusalReason;
+            return false;
+        }
+
+        SetupPreset safe = preset.Sanitize();
+        UpdateSettings(Settings with
+        {
+            SelectedPowerProfile = safe.PowerProfile,
+            SelectedFanProfile = safe.FanProfile,
+            FixedFanDuty = safe.FixedFanDuty,
+            PerformanceDisableDynamicBoost = safe.PowerProfile == PowerProfileId.Performance && safe.PerformanceDisableDynamicBoost,
+            FanReleaseLadder = Settings.FanReleaseLadder with { Enabled = safe.FanReleaseLadderEnabled }
+        }, persist: false);
+
+        error = null;
+        return true;
+    }
+
     public PlanEnsureResult EnableManagedPlan(string basePlanName, bool onAc, DateTime nowUtc, out ReconcileResult capResult)
     {
         if (!HardwareWritesAllowed)

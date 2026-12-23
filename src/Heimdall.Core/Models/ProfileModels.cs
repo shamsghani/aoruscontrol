@@ -356,6 +356,258 @@ public sealed record Stage7BootRecoverySettings
     }
 }
 
+public sealed record SetupPreset
+{
+    public const int MaxNameLength = 24;
+
+    public string Id { get; init; } = string.Empty;
+    public string Name { get; init; } = string.Empty;
+    public PowerProfileId PowerProfile { get; init; } = PowerProfileId.Performance;
+    public FanProfileMode FanProfile { get; init; } = FanProfileMode.Normal;
+    public int FixedFanDuty { get; init; } = AppSettingsV2.DefaultFixedFanDuty;
+    public bool PerformanceDisableDynamicBoost { get; init; } = false;
+    public bool ArmGovernor { get; init; } = false;
+    public bool FanReleaseLadderEnabled { get; init; } = true;
+    public bool EnableCsvLogging { get; init; } = false;
+    public bool EnableGovernorLogging { get; init; } = false;
+    public bool IsBuiltIn { get; init; } = false;
+
+    [JsonIgnore]
+    public string SummaryTag
+    {
+        get
+        {
+            string pTag = PowerProfile switch
+            {
+                PowerProfileId.Performance => "PRF",
+                PowerProfileId.Balanced => "BAL",
+                PowerProfileId.Cool => "COL",
+                PowerProfileId.Efficiency => "EFF",
+                _ => "PRF"
+            };
+            string fTag = FanProfile switch
+            {
+                FanProfileMode.Normal => "NRM",
+                FanProfileMode.Auto => "AUT",
+                FanProfileMode.Step => "STP",
+                FanProfileMode.Quiet => "QIT",
+                FanProfileMode.Fixed => $"F{FixedFanDuty}",
+                _ => "NRM"
+            };
+            string baseTag;
+            if (PowerProfile == PowerProfileId.Performance && FanProfile == FanProfileMode.Normal && !ArmGovernor && !PerformanceDisableDynamicBoost)
+                baseTag = "IDLE";
+            else if (ArmGovernor)
+                baseTag = $"{pTag}·ARM";
+            else
+                baseTag = $"{pTag}·{fTag}";
+
+            if (EnableCsvLogging || EnableGovernorLogging)
+                baseTag += "·REC";
+            return baseTag;
+        }
+    }
+
+    [JsonIgnore]
+    public string TooltipSummary
+    {
+        get
+        {
+            string fanDesc = FanProfile == FanProfileMode.Fixed ? $"Fixed {FixedFanDuty}/229" : FanProfile.ToString();
+            string dynDesc = PowerProfile == PowerProfileId.Performance && PerformanceDisableDynamicBoost ? " · DynBoost OFF (95W)" : string.Empty;
+            string govDesc = ArmGovernor ? (FanReleaseLadderEnabled ? "Gov ARMED (Ladder ON)" : "Gov ARMED (Ladder OFF)") : "Gov Log-Only";
+            string logDesc = (EnableCsvLogging, EnableGovernorLogging) switch
+            {
+                (true, true) => " · Logs: CSV+Gov",
+                (true, false) => " · Logs: CSV",
+                (false, true) => " · Logs: Gov",
+                _ => string.Empty
+            };
+            return $"{Name}: {PowerProfile} × {fanDesc}{dynDesc} · {govDesc}{logDesc}";
+        }
+    }
+
+    public SetupPreset Sanitize()
+    {
+        string safeName = string.IsNullOrWhiteSpace(Name) ? "Custom" : Name.Trim();
+        if (safeName.Length > MaxNameLength)
+            safeName = safeName[..MaxNameLength].Trim();
+
+        PowerProfileId safePower = Enum.IsDefined(PowerProfile) ? PowerProfile : PowerProfileId.Performance;
+        FanProfileMode safeFan = Enum.IsDefined(FanProfile) ? FanProfile : FanProfileMode.Normal;
+        int safeDuty = Math.Clamp(FixedFanDuty, AppSettingsV2.MinFixedFanDuty, AppSettingsV2.MaxFixedFanDuty);
+        bool safeDynOff = safePower == PowerProfileId.Performance && PerformanceDisableDynamicBoost;
+        string safeId = string.IsNullOrWhiteSpace(Id) ? SetupPresetCatalog.Slugify(safeName) : Id.Trim();
+
+        return this with
+        {
+            Id = safeId,
+            Name = safeName,
+            PowerProfile = safePower,
+            FanProfile = safeFan,
+            FixedFanDuty = safeDuty,
+            PerformanceDisableDynamicBoost = safeDynOff
+        };
+    }
+}
+
+public static class SetupPresetCatalog
+{
+    public const int MaxSetups = 12;
+
+    public static List<SetupPreset> CreateDefaults() =>
+    [
+        new SetupPreset
+        {
+            Id = "daily",
+            Name = "Daily",
+            PowerProfile = PowerProfileId.Performance,
+            FanProfile = FanProfileMode.Normal,
+            FixedFanDuty = AppSettingsV2.DefaultFixedFanDuty,
+            PerformanceDisableDynamicBoost = false,
+            ArmGovernor = false,
+            FanReleaseLadderEnabled = true,
+            EnableCsvLogging = false,
+            EnableGovernorLogging = false,
+            IsBuiltIn = true
+        },
+        new SetupPreset
+        {
+            Id = "silent",
+            Name = "Silent",
+            PowerProfile = PowerProfileId.Efficiency,
+            FanProfile = FanProfileMode.Quiet,
+            FixedFanDuty = AppSettingsV2.DefaultFixedFanDuty,
+            PerformanceDisableDynamicBoost = false,
+            ArmGovernor = false,
+            FanReleaseLadderEnabled = true,
+            EnableCsvLogging = false,
+            EnableGovernorLogging = false,
+            IsBuiltIn = true
+        },
+        new SetupPreset
+        {
+            Id = "gaming-balanced",
+            Name = "Gaming",
+            PowerProfile = PowerProfileId.Balanced,
+            FanProfile = FanProfileMode.Normal,
+            FixedFanDuty = AppSettingsV2.DefaultFixedFanDuty,
+            PerformanceDisableDynamicBoost = false,
+            ArmGovernor = true,
+            FanReleaseLadderEnabled = true,
+            EnableCsvLogging = false,
+            EnableGovernorLogging = false,
+            IsBuiltIn = true
+        },
+        new SetupPreset
+        {
+            Id = "gaming-max",
+            Name = "Gaming Max",
+            PowerProfile = PowerProfileId.Performance,
+            FanProfile = FanProfileMode.Normal,
+            FixedFanDuty = AppSettingsV2.DefaultFixedFanDuty,
+            PerformanceDisableDynamicBoost = false,
+            ArmGovernor = true,
+            FanReleaseLadderEnabled = true,
+            EnableCsvLogging = false,
+            EnableGovernorLogging = false,
+            IsBuiltIn = true
+        }
+    ];
+
+    public static List<SetupPreset> SanitizeList(IEnumerable<SetupPreset>? items)
+    {
+        if (items == null)
+            return CreateDefaults();
+
+        var result = new List<SetupPreset>();
+        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (SetupPreset? raw in items)
+        {
+            if (raw == null) continue;
+            SetupPreset clean = raw.Sanitize();
+            if (!seenIds.Add(clean.Id))
+                continue;
+            result.Add(clean);
+            if (result.Count >= MaxSetups)
+                break;
+        }
+
+        return result.Count == 0 ? CreateDefaults() : result;
+    }
+
+    public static string Slugify(string name)
+    {
+        var chars = new List<char>(name.Length);
+        bool prevDash = false;
+        foreach (char c in name.Trim().ToLowerInvariant())
+        {
+            if (char.IsLetterOrDigit(c))
+            {
+                chars.Add(c);
+                prevDash = false;
+            }
+            else if (!prevDash && chars.Count > 0)
+            {
+                chars.Add('-');
+                prevDash = true;
+            }
+        }
+        string slug = new string(chars.ToArray()).Trim('-');
+        return string.IsNullOrEmpty(slug) ? "custom" : slug;
+    }
+
+    public static string CreateCustomId(string name, IEnumerable<SetupPreset> existing)
+    {
+        var used = new HashSet<string>(existing.Select(s => s.Id), StringComparer.OrdinalIgnoreCase);
+        string baseSlug = Slugify(name);
+        if (!used.Contains(baseSlug))
+            return baseSlug;
+        for (int i = 2; i < 1000; i++)
+        {
+            string candidate = $"{baseSlug}-{i}";
+            if (!used.Contains(candidate))
+                return candidate;
+        }
+        return $"{baseSlug}-{Guid.NewGuid():N}"[..Math.Min(32, baseSlug.Length + 9)];
+    }
+
+    public static string? FindMatchingSetupId(
+        IEnumerable<SetupPreset>? setups,
+        PowerProfileId power,
+        FanProfileMode fan,
+        int fixedDuty,
+        bool perfDisableDynBoost,
+        bool isGovernorArmed,
+        bool ladderEnabled,
+        bool csvLogging,
+        bool govLogging)
+    {
+        if (setups == null) return null;
+
+        bool effDynOff = power == PowerProfileId.Performance && perfDisableDynBoost;
+        foreach (SetupPreset s in setups)
+        {
+            if (s.PowerProfile != power || s.FanProfile != fan)
+                continue;
+            if (fan == FanProfileMode.Fixed && s.FixedFanDuty != fixedDuty)
+                continue;
+            if (power == PowerProfileId.Performance && s.PerformanceDisableDynamicBoost != effDynOff)
+                continue;
+            if (s.ArmGovernor != isGovernorArmed)
+                continue;
+            if (s.ArmGovernor && s.FanReleaseLadderEnabled != ladderEnabled)
+                continue;
+            if (s.EnableCsvLogging != csvLogging || s.EnableGovernorLogging != govLogging)
+                continue;
+            return s.Id;
+        }
+
+        return null;
+    }
+}
+
 public sealed record AppSettingsV2
 {
     public const int CurrentSchemaVersion = 2;
@@ -377,6 +629,7 @@ public sealed record AppSettingsV2
     public ThermalGuardSettings ThermalGuard { get; init; } = new();
     public HotkeyBindingSettings MarkEventHotkey { get; init; } = HotkeyBindingSettings.CreateDefault();
     public Stage7BootRecoverySettings Stage7 { get; init; } = new();
+    public List<SetupPreset> Setups { get; init; } = SetupPresetCatalog.CreateDefaults();
 
     /// <summary>
     /// Governor actions must NEVER persist as armed across launches.
@@ -437,6 +690,7 @@ public sealed record AppSettingsV2
             ? MarkEventHotkey
             : HotkeyBindingSettings.CreateDefault();
         Stage7BootRecoverySettings safeStage7 = (Stage7 ?? new Stage7BootRecoverySettings()).Sanitize();
+        List<SetupPreset> safeSetups = SetupPresetCatalog.SanitizeList(Setups);
 
         return this with
         {
@@ -451,7 +705,8 @@ public sealed record AppSettingsV2
             FanReleaseLadder = safeLadder,
             ThermalGuard = safeGuard,
             MarkEventHotkey = safeHotkey,
-            Stage7 = safeStage7
+            Stage7 = safeStage7,
+            Setups = safeSetups
         };
     }
 

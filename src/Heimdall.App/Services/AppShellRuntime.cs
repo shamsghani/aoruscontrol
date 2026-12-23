@@ -968,6 +968,124 @@ public sealed class AppShellRuntime : IDisposable
         ToastRaised?.Invoke("All overrides released — restored baseline state.");
     }
 
+    public void ApplySetupPreset(string setupId)
+    {
+        if (string.IsNullOrWhiteSpace(setupId)) return;
+        SetupPreset? preset = Coordinator.Settings.Setups.FirstOrDefault(
+            s => string.Equals(s.Id, setupId, StringComparison.OrdinalIgnoreCase));
+        if (preset == null)
+        {
+            ToastRaised?.Invoke($"Setup '{setupId}' not found.");
+            return;
+        }
+
+        if (!RequireAdminForProfileWrite($"Setup '{preset.Name}'")) return;
+
+        // Clean transition order: disarm first if target setup is Log-Only
+        if (!preset.ArmGovernor && Coordinator.IsGovernorArmed)
+            DisarmGovernor();
+
+        if (!Coordinator.ApplySetupBundle(preset, out string? bundleErr))
+        {
+            ToastRaised?.Invoke($"Setup '{preset.Name}' failed: {bundleErr}");
+            return;
+        }
+
+        if (preset.ArmGovernor && !Coordinator.IsGovernorArmed)
+        {
+            if (!ArmGovernor(out string? armErr))
+            {
+                PollOnce();
+                ToastRaised?.Invoke($"Setup '{preset.Name}': profile applied, but Governor failed to arm ({armErr}).");
+                return;
+            }
+        }
+
+        if (preset.EnableCsvLogging != _csvLogger.IsLogging)
+            ToggleCsvLogging();
+        if (preset.EnableGovernorLogging != _govLogger.IsLogging)
+            ToggleGovLogging();
+
+        _govLogger.WriteExecutionNote($"[UI] Applied setup '{preset.Name}' ({preset.SummaryTag})");
+        PollOnce();
+        ToastRaised?.Invoke($"Setup '{preset.Name}' applied ({preset.SummaryTag}).");
+    }
+
+    public void SaveCurrentAsSetup(string rawName)
+    {
+        string cleanName = (rawName ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(cleanName))
+        {
+            ToastRaised?.Invoke("Enter a name before saving a setup.");
+            return;
+        }
+        if (cleanName.Length > SetupPreset.MaxNameLength)
+            cleanName = cleanName[..SetupPreset.MaxNameLength].Trim();
+
+        List<SetupPreset> existing = SetupPresetCatalog.SanitizeList(Coordinator.Settings.Setups);
+        SetupPreset? conflict = existing.FirstOrDefault(
+            s => string.Equals(s.Name, cleanName, StringComparison.OrdinalIgnoreCase));
+        if (conflict != null && conflict.IsBuiltIn)
+        {
+            ToastRaised?.Invoke($"Built-in name '{conflict.Name}' is reserved — choose a different name.");
+            return;
+        }
+        if (conflict == null && existing.Count >= SetupPresetCatalog.MaxSetups)
+        {
+            ToastRaised?.Invoke($"Maximum of {SetupPresetCatalog.MaxSetups} setups reached — delete a custom setup first.");
+            return;
+        }
+
+        AppSettingsV2 cur = Coordinator.Settings;
+        var created = new SetupPreset
+        {
+            Id = conflict?.Id ?? SetupPresetCatalog.CreateCustomId(cleanName, existing),
+            Name = cleanName,
+            PowerProfile = cur.SelectedPowerProfile,
+            FanProfile = cur.SelectedFanProfile,
+            FixedFanDuty = cur.FixedFanDuty,
+            PerformanceDisableDynamicBoost = cur.SelectedPowerProfile == PowerProfileId.Performance && cur.PerformanceDisableDynamicBoost,
+            ArmGovernor = Coordinator.IsGovernorArmed,
+            FanReleaseLadderEnabled = cur.FanReleaseLadder.Enabled,
+            EnableCsvLogging = _csvLogger.IsLogging,
+            EnableGovernorLogging = _govLogger.IsLogging,
+            IsBuiltIn = false
+        }.Sanitize();
+
+        List<SetupPreset> updated = AppSettingsStore.SaveSetupsOnly(list =>
+        {
+            var next = new List<SetupPreset>(list);
+            int idx = next.FindIndex(s => string.Equals(s.Id, created.Id, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0) next[idx] = created;
+            else next.Add(created);
+            return next;
+        });
+
+        Coordinator.UpdateSettings(Coordinator.Settings with { Setups = updated }, persist: false);
+        PollOnce();
+        ToastRaised?.Invoke($"Saved setup '{created.Name}' ({created.SummaryTag}).");
+    }
+
+    public void DeleteSetupPreset(string setupId)
+    {
+        if (string.IsNullOrWhiteSpace(setupId)) return;
+        SetupPreset? target = Coordinator.Settings.Setups.FirstOrDefault(
+            s => string.Equals(s.Id, setupId, StringComparison.OrdinalIgnoreCase));
+        if (target == null) return;
+        if (target.IsBuiltIn)
+        {
+            ToastRaised?.Invoke($"Built-in setup '{target.Name}' cannot be deleted.");
+            return;
+        }
+
+        List<SetupPreset> updated = AppSettingsStore.SaveSetupsOnly(list =>
+            list.Where(s => !string.Equals(s.Id, target.Id, StringComparison.OrdinalIgnoreCase)).ToList());
+
+        Coordinator.UpdateSettings(Coordinator.Settings with { Setups = updated }, persist: false);
+        PollOnce();
+        ToastRaised?.Invoke($"Deleted setup '{target.Name}'.");
+    }
+
     private bool RequireAdminForProfileWrite(string actionLabel)
     {
         if (!IsHardwareVerified)
