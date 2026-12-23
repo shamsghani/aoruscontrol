@@ -1,4 +1,8 @@
-# The Board
+<p align="center">
+  <img src="src/Heimdall.App/Assets/heimdall-icon.png" alt="Heimdall" width="108" />
+</p>
+
+# Heimdall
 
 A Windows C#/.NET 8 replacement for **Gigabyte Control Center (GCC)** built around safety-first hardware control, deterministic crash recovery, transparent telemetry, and empirical verification.
 
@@ -7,7 +11,7 @@ A Windows C#/.NET 8 replacement for **Gigabyte Control Center (GCC)** built arou
 - **Tested on one model and BIOS only:** Verified exclusively on a **GIGABYTE AORUS 16X ASG** (`SKU: X6LASG`, `BIOS: FF2`). The app enforces a **fail-closed DMI hardware gate** (`HardwareCompatibilityGate`): on any unverified model or SKU, it automatically runs **read-only** (monitoring, probe, CSV logging, offline replay, forensics) and refuses all EC, GPU, and power-plan writes with a visible reason.
 - **Use at your own risk:** Provided **"AS IS"** without warranty of any kind under the [MIT License](LICENSE). Modifying EC flags, fan speeds, power limits, or clock ceilings carries risk of instability, thermal stress, or hardware damage if misconfigured.
 - **No affiliation & trademark notice:** This project is **not affiliated with, endorsed by, or supported by GIGABYTE Technology Co., Ltd. or AORUS**. `GIGABYTE` and `AORUS` are trademarks of their respective owners.
-- **Firmware remains the primary protection:** Your laptop's embedded controller (EC), BIOS, and silicon thermal protections remain the primary safeguards. **The Board makes no guarantee of preventing thermal throttling, crashes, or hardware shutdowns.**
+- **Firmware remains the primary protection:** Your laptop's embedded controller (EC), BIOS, and silicon thermal protections remain the primary safeguards. **Heimdall makes no guarantee of preventing thermal throttling, crashes, or hardware shutdowns.**
 
 > **Adapting this to another laptop?**
 > Unverified laptops run **read-only by default**—and read-only monitoring + forensics is the **recommended endpoint** unless you carefully verify each write lever one by one.
@@ -33,7 +37,7 @@ Full empirically verified WMI surface, GCC mode table, and early stage notes liv
 
 ---
 
-## Screenshots (`THE BOARD` Swiss Blueprint UI)
+## Screenshots (`HEIMDALL` Swiss Blueprint UI)
 
 > Rendered from the pure in-memory preview mode (`--ui-swiss-preview <preset>`) at `1280×800`.
 
@@ -61,13 +65,13 @@ Full empirically verified WMI surface, GCC mode table, and early stage notes liv
 
 ---
 
-## Why The Board Exists
+## Why Heimdall Exists
 
 Vendor laptop control apps frequently mix opaque EC writes, aggressive background polling, unverified fan curves, and no crash recovery. If a control app hangs or crashes while fans are pinned low or CPU/GPU clocks are clamped, your laptop is left in a bad state until reboot.
 
-The Board takes the opposite approach:
+Heimdall takes the opposite approach:
 - **Single-writer architecture:** Every hardware mutation (EC flags, fans, power plans, CPU caps, GPU clock locks, battery charge stop) routes exclusively through `AppCoordinator` → `HardwareReconciler`. The UI is a pure view layer with zero direct hardware calls.
-- **Out-of-process failsafe watchdog:** Whenever *any* transient hardware override is active—even with Governor Actions disarmed—a separate `theboard-failsafe.exe` process monitors both parent liveness and control-loop freshness, restoring baseline state automatically if the app crashes, is killed, or hangs.
+- **Out-of-process failsafe watchdog:** Whenever *any* transient hardware override is active—even with Governor Actions disarmed—a separate `heimdall-failsafe.exe` process monitors both parent liveness and control-loop freshness, restoring baseline state automatically if the app crashes, is killed, or hangs.
 - **Read-back verification & getter-as-source-of-truth:** Writes are verified against live getters. If a flag has inverted polarity (such as `SetDynamicBoostStatus` on BIOS `FF2`, where `getter = NOT setter`), restore drives the **getter** back to baseline.
 - **Measured before finalized:** GPU profile caps and clamp tiers are derived from controlled benchmark sweeps. Unmeasured CPU caps (Cool, Efficiency, and Battery) are explicitly tagged **`PROVISIONAL`** in both code and UI.
 
@@ -97,17 +101,17 @@ Temperature   FanRelease   ProfileSafety
                    │
          [write-ahead JSON + .bak]
                    ▼
-          theboard-failsafe.exe                   <-- out-of-process failsafe restorer
+          heimdall-failsafe.exe                   <-- out-of-process failsafe restorer
 ```
 
 ### Core Safety Mechanisms
 
-- **Fail-closed DMI hardware gate (`HardwareCompatibilityGate`):** Reads `Win32_ComputerSystem` (`Manufacturer`, `Model`, `SystemSKUNumber`) and `Win32_BIOS` (`SMBIOSBIOSVersion`). Only verified allowlisted models (currently `GIGABYTE AORUS 16X ASG`, SKU `X6LASG`) may execute EC/GPU/power writes; unverified models stay strictly read-only with an amber `UNVERIFIED (RO)` badge and clear refusal reason (in both UI and `boardctl`).
-- **Out-of-process watchdog (`theboard-failsafe.exe`):**
+- **Fail-closed DMI hardware gate (`HardwareCompatibilityGate`):** Reads `Win32_ComputerSystem` (`Manufacturer`, `Model`, `SystemSKUNumber`) and `Win32_BIOS` (`SMBIOSBIOSVersion`). Only verified allowlisted models (currently `GIGABYTE AORUS 16X ASG`, SKU `X6LASG`) may execute EC/GPU/power writes; unverified models stay strictly read-only with an amber `UNVERIFIED (RO)` badge and clear refusal reason (in both UI and `heimdallctl`).
+- **Out-of-process watchdog (`heimdall-failsafe.exe`):**
   - Persists write-ahead ownership state (`watchdog-state-*.json` + `.bak`) using `FileOptions.WriteThrough` and OS disk flush (`Flush(true)`).
   - **Poll-completion stall gating:** The heartbeat timer only pulses while the real poll loop has completed within the last `15 s`. A hung UI/poll thread stops heartbeats and triggers failsafe restore automatically.
   - **Deterministic restore order:** Releases fixed fans first, restores other EC flags (re-enabling `StepFan(1)` last if baseline required it), restores normal AC/DC caps on the managed plan *before* switching back to the original Windows plan, resets GPU clocks/power limit, and relaunches paused `AutoPowerPlan.exe`.
-  - **Bounded EC mutex (`Global\TheBoard_WmiEcWriteLock`):** Watchdog waits a short bounded time (~`2 s`), handles `AbandonedMutexException`, and proceeds with restore so a hung writer cannot deadlock recovery.
+  - **Bounded EC mutex (`Global\Heimdall_WmiEcWriteLock`):** Watchdog waits a short bounded time (~`2 s`), handles `AbandonedMutexException`, and proceeds with restore so a hung writer cannot deadlock recovery.
   - **OS shutdown ordering:** App registers `SetProcessShutdownParameters(0x300, 0)` and watchdog registers `0x200` so clean app shutdown executes before watchdog teardown.
 - **2-Tier Graduated Governor Clamp & Staged Fan Release Ladder:**
   - **Moderate Clamp:** CPU `2400 / 3000 MHz` (`PROVISIONAL`), GPU `<= 1800 MHz` (measured).
@@ -121,9 +125,9 @@ Temperature   FanRelease   ProfileSafety
   - `"QUIT GAME / STOP LOAD NOW"` wording is strictly reserved for latched `Cutoff` alerts, which flash continuously until acknowledged.
   - **GPU Memory Junction (HWiNFO64):** Logged and displayed with an advisory badge at `>= 92°C`; intentionally excluded from cutoff logic.
 - **Hardened Lifecycle & Zero-UAC Autostart:**
-  - Per-session single-instance guard (`Local\TheBoard_SingleInstance_v1` + `Local\TheBoard_ShowWindowEvent_v1` wake event).
+  - Per-session single-instance guard (`Local\Heimdall_SingleInstance_v1` + `Local\Heimdall_ShowWindowEvent_v1` wake event).
   - `--start-minimized` starts polling, global hotkey, `WM_POWERBROADCAST`, and `TaskbarCreated` tray-icon recovery silently via `EnsureHandle()` without showing a window.
-  - Zero-UAC Task Scheduler logon autostart (`\TheBoard\TheBoardElevatedAutostart`, `InteractiveToken`, `HighestAvailable`, `Delay=PT5S`, battery-safe, `ExecutionTimeLimit=PT0S`) **refuses registration** unless installed inside an Admin-ACL'd `%ProgramFiles%\TheBoard` with sibling `theboard-failsafe.exe` and writable state routed to `%ProgramData%\TheBoard\State`.
+  - Zero-UAC Task Scheduler logon autostart (`\Heimdall\HeimdallElevatedAutostart`, `InteractiveToken`, `HighestAvailable`, `Delay=PT5S`, battery-safe, `ExecutionTimeLimit=PT0S`) **refuses registration** unless installed inside an Admin-ACL'd `%ProgramFiles%\Heimdall` with sibling `heimdall-failsafe.exe` and writable state routed to `%ProgramData%\Heimdall\State`.
   - Unconditional `BootPlanRecoveryService` scrubs stranded clamp caps on startup without activating the managed plan.
   - Deferred opt-in auto-arm waits for `>= 3` valid EC ticks (`60 s` timeout) and trips a boot-loop breaker after `2` unclean auto-armed boots (resetting after `120 s` healthy hold or clean exit).
 - **Configurable Global Event-Mark Hotkey:**
@@ -165,9 +169,9 @@ Temperature   FanRelease   ProfileSafety
 
 ---
 
-## Swiss Blueprint Desktop UI (`THE BOARD`)
+## Swiss Blueprint Desktop UI (`HEIMDALL`)
 
-Launch `TheBoard.App.exe` (works **read-only** without Admin; run elevated for hardware writes):
+Launch `Heimdall.App.exe` (works **read-only** without Admin; run elevated for hardware writes):
 
 | Page | Purpose |
 |---|---|
@@ -181,7 +185,7 @@ Launch `TheBoard.App.exe` (works **read-only** without Admin; run elevated for h
 Render any page state without constructing `AppCoordinator`, `WatchdogSupervisor`, or hardware adapters:
 
 ```powershell
-.\src\TheBoard.App\bin\Release\net8.0-windows\TheBoard.App.exe --ui-swiss-preview <preset>
+.\src\Heimdall.App\bin\Release\net8.0-windows\Heimdall.App.exe --ui-swiss-preview <preset>
 ```
 
 Available presets:
@@ -193,31 +197,31 @@ Available presets:
 
 ---
 
-## `boardctl` CLI Reference
+## `heimdallctl` CLI Reference
 
-Built at `src\TheBoard.Cli\bin\Release\net8.0-windows\boardctl.exe`:
+Built at `src\Heimdall.Cli\bin\Release\net8.0-windows\heimdallctl.exe`:
 
 | Command | Mode | Description |
 |---|---|---|
-| `boardctl --once [--no-nvml]` | Read-only | One-shot snapshot of EC, NVML, Windows power, HWiNFO64, and `ThermalGuard` |
-| `boardctl --cli [--interval <ms>] [--cpu-cutoff <C>] [--gpu-cutoff <C>] [--log <path>] [--no-nvml]` | Read-only | Continuous console monitor + optional CSV log |
-| `boardctl --diff [--interval <ms>] [--log <path>] [--no-nvml]` | Read-only | Live EC/WMI state differ for reverse-engineering OEM mode switches |
-| `boardctl --governor [--interval <ms>] [--cpu-warn/clamp/stepdown <C>] [--gpu-warn/clamp/stepdown <C>] [--log <path>] [--csv <path>] [--no-nvml]` | Log-only | Runs temperature governor without writing hardware |
-| `boardctl --analyze-session <telemetry.csv> [--hwinfo-csv <hwinfo.csv>] [--replay-governor] [--no-hwinfo]` | Offline | Summarizes peaks, thresholds, manual marks, full-CSV cutoff scan, and governor replay |
-| `boardctl --replay-legacy-gpu <legacy-gpu.csv>` | Offline | Replays older HWiNFO/CSV GPU logs through governor logic |
-| `boardctl --list-hwinfo-temps` | Read-only | Lists HWiNFO64 shared-memory temperature sensors |
-| `boardctl --sample-cpu-temp [--samples <1..30>] [--no-nvml]` | Read-only | Samples CPU temperature sources for cross-check tuning |
-| `boardctl --check-crash` / `--check-stale-gpu-lock` | Read-only | Checks Event 41, stale watchdog state files, and stale GPU clock markers |
-| `boardctl --set-charge-limit <50..95>` / `--set-charge-full` | Write (Admin) | Sets EC-persistent battery charge stop (`Policy=4` / `Policy=0`) with read-back |
-| `boardctl --verify-cpu-caps` | Write (Admin) | Verifies `PROCFREQMAX` / `PROCFREQMAX1` mapping via pinned PDH probes |
-| `boardctl --verify-gpu-lock [--max-clock <210..600>]` / `--probe-gpu-boost` | Write (Admin) | Verifies `nvidia-smi --lock-gpu-clocks` with `CudaLightProbe` |
-| `boardctl --gpu-sweep` | Write (Admin) | Guided benchmark sweep (unlocked / DynBoost OFF / `2100` / `1800` / `1500 MHz` + heat-drift repeat) |
-| `boardctl --test-fan-watchdog [--duty <57..229>]` | Kill-test (Admin) | Exercises fan override + watchdog crash recovery |
-| `boardctl --test-ec-watchdog --target <nvthermal\|autofan\|stepfan\|dynamicboost\|aiboost>` | Kill-test (Admin) | Exercises individual EC flag watchdog recovery |
-| `boardctl --test-power-watchdog` / `--test-gpu-watchdog [--max-clock <210..600>]` | Kill-test (Admin) | Exercises power-plan / GPU-lock watchdog recovery |
-| `boardctl --probe-wmi-coupling` / `--restore-dynamic-boost` | Probe (Admin) | Tests EC flag coupling and restores Dynamic Boost baseline via getter |
-| `boardctl --reclone-plan [--base-plan "<name>"]` | Write (Admin) | Re-clones managed `TheBoard` Windows power scheme |
-| `boardctl --test-gpu-power-limit [--watts <45..140>]` | Write (Admin) | Tests GPU power limit write/restore |
+| `heimdallctl --once [--no-nvml]` | Read-only | One-shot snapshot of EC, NVML, Windows power, HWiNFO64, and `ThermalGuard` |
+| `heimdallctl --cli [--interval <ms>] [--cpu-cutoff <C>] [--gpu-cutoff <C>] [--log <path>] [--no-nvml]` | Read-only | Continuous console monitor + optional CSV log |
+| `heimdallctl --diff [--interval <ms>] [--log <path>] [--no-nvml]` | Read-only | Live EC/WMI state differ for reverse-engineering OEM mode switches |
+| `heimdallctl --governor [--interval <ms>] [--cpu-warn/clamp/stepdown <C>] [--gpu-warn/clamp/stepdown <C>] [--log <path>] [--csv <path>] [--no-nvml]` | Log-only | Runs temperature governor without writing hardware |
+| `heimdallctl --analyze-session <telemetry.csv> [--hwinfo-csv <hwinfo.csv>] [--replay-governor] [--no-hwinfo]` | Offline | Summarizes peaks, thresholds, manual marks, full-CSV cutoff scan, and governor replay |
+| `heimdallctl --replay-legacy-gpu <legacy-gpu.csv>` | Offline | Replays older HWiNFO/CSV GPU logs through governor logic |
+| `heimdallctl --list-hwinfo-temps` | Read-only | Lists HWiNFO64 shared-memory temperature sensors |
+| `heimdallctl --sample-cpu-temp [--samples <1..30>] [--no-nvml]` | Read-only | Samples CPU temperature sources for cross-check tuning |
+| `heimdallctl --check-crash` / `--check-stale-gpu-lock` | Read-only | Checks Event 41, stale watchdog state files, and stale GPU clock markers |
+| `heimdallctl --set-charge-limit <50..95>` / `--set-charge-full` | Write (Admin) | Sets EC-persistent battery charge stop (`Policy=4` / `Policy=0`) with read-back |
+| `heimdallctl --verify-cpu-caps` | Write (Admin) | Verifies `PROCFREQMAX` / `PROCFREQMAX1` mapping via pinned PDH probes |
+| `heimdallctl --verify-gpu-lock [--max-clock <210..600>]` / `--probe-gpu-boost` | Write (Admin) | Verifies `nvidia-smi --lock-gpu-clocks` with `CudaLightProbe` |
+| `heimdallctl --gpu-sweep` | Write (Admin) | Guided benchmark sweep (unlocked / DynBoost OFF / `2100` / `1800` / `1500 MHz` + heat-drift repeat) |
+| `heimdallctl --test-fan-watchdog [--duty <57..229>]` | Kill-test (Admin) | Exercises fan override + watchdog crash recovery |
+| `heimdallctl --test-ec-watchdog --target <nvthermal\|autofan\|stepfan\|dynamicboost\|aiboost>` | Kill-test (Admin) | Exercises individual EC flag watchdog recovery |
+| `heimdallctl --test-power-watchdog` / `--test-gpu-watchdog [--max-clock <210..600>]` | Kill-test (Admin) | Exercises power-plan / GPU-lock watchdog recovery |
+| `heimdallctl --probe-wmi-coupling` / `--restore-dynamic-boost` | Probe (Admin) | Tests EC flag coupling and restores Dynamic Boost baseline via getter |
+| `heimdallctl --reclone-plan [--base-plan "<name>"]` | Write (Admin) | Re-clones managed `Heimdall` Windows power scheme |
+| `heimdallctl --test-gpu-power-limit [--watts <45..140>]` | Write (Admin) | Tests GPU power limit write/restore |
 
 ---
 
@@ -231,24 +235,24 @@ Built at `src\TheBoard.Cli\bin\Release\net8.0-windows\boardctl.exe`:
 
 ### Build & Run Unit Tests
 ```powershell
-dotnet build TheBoard.sln -c Release
-.\tests\TheBoard.Core.Tests\bin\Release\net8.0-windows\TheBoard.Core.Tests.exe
+dotnet build Heimdall.sln -c Release
+.\tests\Heimdall.Core.Tests\bin\Release\net8.0-windows\Heimdall.Core.Tests.exe
 ```
-Expected result: `Build succeeded (0 errors)`, **`139 passed, 0 failed`**, and all 4 sibling `theboard-failsafe.{exe,dll,runtimeconfig.json,deps.json}` files copied next to `TheBoard.App.exe`.
+Expected result: `Build succeeded (0 errors)`, **`139 passed, 0 failed`**, and all 4 sibling `heimdall-failsafe.{exe,dll,runtimeconfig.json,deps.json}` files copied next to `Heimdall.App.exe`.
 
 ### Hardened `%ProgramFiles%` Install (Optional — Required for Zero-UAC Autostart)
-From an **elevated Administrator PowerShell** (with `TheBoard.App` closed):
+From an **elevated Administrator PowerShell** (with `Heimdall.App` closed):
 ```powershell
-.\scripts\install-theboard.ps1
-# Optional: pass -MigrateSettings to copy workspace board-settings.json once
+.\scripts\install-heimdall.ps1
+# Optional: pass -MigrateSettings to copy workspace heimdall-settings.json once
 ```
-This installs binaries to `C:\Program Files\TheBoard`, creates `C:\ProgramData\TheBoard\State\logs`, and applies Admin/SYSTEM-write-only ACLs (`BUILTIN\Users` = `ReadAndExecute`).
+This installs binaries to `C:\Program Files\Heimdall`, creates `C:\ProgramData\Heimdall\State\logs`, and applies Admin/SYSTEM-write-only ACLs (`BUILTIN\Users` = `ReadAndExecute`).
 
 ### Uninstall
 From an **elevated Administrator PowerShell**:
 ```powershell
-.\scripts\uninstall-theboard.ps1
-# Optional: pass -PurgeState to also delete C:\ProgramData\TheBoard\State
+.\scripts\uninstall-heimdall.ps1
+# Optional: pass -PurgeState to also delete C:\ProgramData\Heimdall\State
 ```
 
 ---
@@ -264,16 +268,16 @@ From an **elevated Administrator PowerShell**:
 │   └── screenshots/               # Stage 7 Swiss Blueprint UI screenshots (1280×800)
 ├── scripts/
 │   ├── probe-laptop.ps1           # 100% read-only discovery tool for any Windows laptop
-│   ├── install-theboard.ps1   # Hardened %ProgramFiles% + %ProgramData% installer
-│   └── uninstall-theboard.ps1 # Clean Task Scheduler + binary remover
+│   ├── install-heimdall.ps1   # Hardened %ProgramFiles% + %ProgramData% installer
+│   └── uninstall-heimdall.ps1 # Clean Task Scheduler + binary remover
 ├── src/
-│   ├── TheBoard.Core/         # Hardware adapters, models, policy, reconciler, watchdog protocol
-│   ├── TheBoard.App/          # WPF Swiss Blueprint shell, ViewModels, tray, single-instance
-│   ├── TheBoard.Cli/          # boardctl CLI monitor, diff, sweep, analyzer & kill-tests
-│   └── TheBoard.Failsafe/     # Standalone out-of-process failsafe restorer
+│   ├── Heimdall.Core/         # Hardware adapters, models, policy, reconciler, watchdog protocol
+│   ├── Heimdall.App/          # WPF Swiss Blueprint shell, ViewModels, tray, single-instance
+│   ├── Heimdall.Cli/          # heimdallctl CLI monitor, diff, sweep, analyzer & kill-tests
+│   └── Heimdall.Failsafe/     # Standalone out-of-process failsafe restorer
 ├── tests/
-│   └── TheBoard.Core.Tests/   # 139 standalone unit & mocked-hardware tests
-└── TheBoard.sln
+│   └── Heimdall.Core.Tests/   # 139 standalone unit & mocked-hardware tests
+└── Heimdall.sln
 ```
 
 ---

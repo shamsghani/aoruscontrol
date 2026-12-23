@@ -1,4 +1,4 @@
-﻿# Read-only Windows laptop discovery probe for porting The Board.
+﻿# Read-only Windows laptop discovery probe for porting Heimdall.
 # ZERO hardware writes, ZERO WMI Set* invocations, ZERO registry modifications.
 # PowerShell 5.1+ compatible. Works non-admin (marks elevated sections) and Admin.
 param(

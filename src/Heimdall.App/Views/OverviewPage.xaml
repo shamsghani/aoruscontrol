@@ -1,0 +1,400 @@
+<UserControl x:Class="Heimdall.App.Views.OverviewPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/Heimdall.App;component/Theme/SwissBlueprint.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <StackPanel>
+        <!-- Top Context & Active Overrides Strip -->
+        <WrapPanel Margin="0,0,0,12">
+            <Border Background="{StaticResource BpCardBrush}" BorderBrush="{StaticResource BpInkBrush}" BorderThickness="1" Padding="8,4" Margin="0,0,8,4">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="PROFILE: " Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="11" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding ProfilePairText}" Style="{StaticResource BpMonoText}" FontSize="11" FontWeight="Bold" />
+                </StackPanel>
+            </Border>
+            <Border Background="{StaticResource BpCardBrush}" BorderBrush="{StaticResource BpInkBrush}" BorderThickness="1" Padding="8,4" Margin="0,0,8,4">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="GOVERNOR: " Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="11" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding GovernorStatusText}" Style="{StaticResource BpMonoText}" FontSize="11" FontWeight="Bold" />
+                </StackPanel>
+            </Border>
+            <Border Background="{StaticResource BpCardBrush}" BorderBrush="{StaticResource BpInkBrush}" BorderThickness="1" Padding="8,4" Margin="0,0,8,4">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="PLAN: " Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="11" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding ActivePlanText}" Style="{StaticResource BpMonoText}" FontSize="11" FontWeight="Bold" />
+                </StackPanel>
+            </Border>
+            <Border BorderThickness="1" Padding="8,4" Margin="0,0,0,4">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Background" Value="{StaticResource BpCardBrush}" />
+                        <Setter Property="BorderBrush" Value="{StaticResource BpInkBrush}" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding HasActiveOverrides}" Value="True">
+                                <Setter Property="Background" Value="{StaticResource BpWarnBgBrush}" />
+                                <Setter Property="BorderBrush" Value="{StaticResource BpWarnBrush}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="OVERRIDES: " Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="11" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding ActiveOverridesText}" Style="{StaticResource BpMonoText}" FontSize="11" FontWeight="Bold" />
+                </StackPanel>
+            </Border>
+        </WrapPanel>
+
+        <!-- 01.1 Four-Column Live Hardware Telemetry Grid -->
+        <Grid Margin="0,0,0,14">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="10" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="10" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="10" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- 01.1A CPU -->
+            <Border Grid.Column="0" Style="{StaticResource BpCardBorder}" Padding="11" VerticalAlignment="Stretch">
+                <DockPanel LastChildFill="False">
+                    <StackPanel DockPanel.Dock="Top">
+                        <DockPanel Margin="0,0,0,6">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding CpuTempBigText}" FontSize="18" FontWeight="Bold">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource BpMonoText}">
+                                        <Setter Property="Foreground" Value="{StaticResource BpInkBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding CpuTempSeverity}" Value="Warn">
+                                                <Setter Property="Foreground" Value="{StaticResource BpWarnBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding CpuTempSeverity}" Value="Cutoff">
+                                                <Setter Property="Foreground" Value="{StaticResource BpFaultBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <TextBlock Text="01.1A // CPU" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpCobaltBrush}" FontSize="11" FontWeight="Bold" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <Border BorderBrush="{StaticResource BpGridLineBrush}" BorderThickness="0,0,0,1" Margin="0,0,0,7" />
+
+                        <DockPanel Margin="0,0,0,4">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding CpuEcPkgText}" Style="{StaticResource BpMonoText}" FontSize="11" FontWeight="Bold" />
+                            <TextBlock Text="EC / Pkg:" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="11" />
+                        </DockPanel>
+                        <DockPanel Margin="0,0,0,4">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding CpuMaxPeakText}" Style="{StaticResource BpMonoText}" FontSize="11" FontWeight="Bold" />
+                            <TextBlock Text="CoreMax / Peak:" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="11" />
+                        </DockPanel>
+                        <DockPanel Margin="0,0,0,4">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding CpuPkgPowerText}" Style="{StaticResource BpMonoText}" FontSize="11" FontWeight="Bold" />
+                            <TextBlock Text="Pkg Power:" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="11" />
+                        </DockPanel>
+                        <DockPanel Margin="0,0,0,6">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding CpuLiveClocksText}" Style="{StaticResource BpMonoText}" FontSize="11" FontWeight="Bold" TextTrimming="CharacterEllipsis" ToolTip="{Binding CpuLiveClocksText}" />
+                            <TextBlock Text="P / E Max:" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="11" />
+                        </DockPanel>
+                    </StackPanel>
+
+                    <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource BpGridLineBrush}" BorderThickness="0,1,0,0" Padding="0,6,0,0">
+                        <DockPanel>
+                            <Border DockPanel.Dock="Right" Padding="5,1" Margin="6,0,0,0">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Background" Value="{StaticResource BpWarnBgBrush}" />
+                                        <Setter Property="BorderBrush" Value="{StaticResource BpWarnBrush}" />
+                                        <Setter Property="BorderThickness" Value="1" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding CpuEcConnected}" Value="True">
+                                                <Setter Property="Background" Value="{StaticResource BpOkBgBrush}" />
+                                                <Setter Property="BorderBrush" Value="{StaticResource BpOkBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock Text="{Binding CpuEcStatusText}" FontSize="10" FontWeight="Bold">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource BpMonoText}">
+                                            <Setter Property="Foreground" Value="{StaticResource BpWarnBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding CpuEcConnected}" Value="True">
+                                                    <Setter Property="Foreground" Value="{StaticResource BpOkBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Border>
+                            <TextBlock Text="{Binding CpuHwinfoFlagsText}" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="10" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding CpuHwinfoFlagsText}" />
+                        </DockPanel>
+                    </Border>
+                </DockPanel>
+            </Border>
+
+            <!-- 01.1B GPU -->
+            <Border Grid.Column="2" Style="{StaticResource BpCardBorder}" Padding="11" VerticalAlignment="Stretch">
+                <DockPanel LastChildFill="False">
+                    <StackPanel DockPanel.Dock="Top">
+                        <DockPanel Margin="0,0,0,6">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding GpuTempBigText}" FontSize="18" FontWeight="Bold">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource BpMonoText}">
+                                        <Setter Property="Foreground" Value="{StaticResource BpInkBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding GpuTempSeverity}" Value="Sleep">
+                                                <Setter Property="Foreground" Value="{StaticResource BpCyanBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding GpuTempSeverity}" Value="Warn">
+                                                <Setter Property="Foreground" Value="{StaticResource BpWarnBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding GpuTempSeverity}" Value="Cutoff">
+                                                <Setter Property="Foreground" Value="{StaticResource BpFaultBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <TextBlock Text="01.1B // GPU" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpCobaltBrush}" FontSize="11" FontWeight="Bold" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <Border BorderBrush="{StaticResource BpGridLineBrush}" BorderThickness="0,0,0,1" Margin="0,0,0,7" />
+
+                        <DockPanel Margin="0,0,0,4">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding GpuEcNvmlText}" Style="{StaticResource BpMonoText}" FontSize="11" FontWeight="Bold" />
+                            <TextBlock Text="EC / NVML:" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="11" />
+                        </DockPanel>
+                        <DockPanel Margin="0,0,0,4">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding GpuHotspotText}" Style="{StaticResource BpMonoText}" FontSize="11" FontWeight="Bold" />
+                            <TextBlock Text="Hotspot:" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="11" />
+                        </DockPanel>
+                        <DockPanel Margin="0,0,0,4">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding GpuMemJuncText}" FontSize="11" FontWeight="Bold" TextTrimming="CharacterEllipsis" ToolTip="GPU Memory Junction (display/log/advisory only; excluded from cutoff logic)">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource BpMonoText}">
+                                        <Setter Property="Foreground" Value="{StaticResource BpInkBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding GpuMemJuncHot}" Value="True">
+                                                <Setter Property="Foreground" Value="{StaticResource BpWarnBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <TextBlock Text="Mem Junc:" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="11" />
+                        </DockPanel>
+                        <DockPanel Margin="0,0,0,4">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding GpuPowerLimitText}" Style="{StaticResource BpMonoText}" FontSize="11" FontWeight="Bold" TextTrimming="CharacterEllipsis" ToolTip="{Binding GpuPowerLimitText}" />
+                            <TextBlock Text="Power / Lim:" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="11" />
+                        </DockPanel>
+                        <DockPanel Margin="0,0,0,6">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding GpuClocksPstateText}" Style="{StaticResource BpMonoText}" FontSize="10" FontWeight="Bold" TextTrimming="CharacterEllipsis" ToolTip="{Binding GpuClocksPstateText}" />
+                            <TextBlock Text="Clk:" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="11" Margin="0,0,4,0" />
+                        </DockPanel>
+                    </StackPanel>
+
+                    <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource BpGridLineBrush}" BorderThickness="0,1,0,0" Padding="0,6,0,0">
+                        <TextBlock Text="{Binding GpuThrottleText}" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="10" TextTrimming="CharacterEllipsis" ToolTip="{Binding GpuThrottleText}" />
+                    </Border>
+                </DockPanel>
+            </Border>
+
+            <!-- 01.1C DUAL FANS -->
+            <Border Grid.Column="4" Style="{StaticResource BpCardBorder}" Padding="11" VerticalAlignment="Stretch">
+                <DockPanel LastChildFill="False">
+                    <StackPanel DockPanel.Dock="Top">
+                        <DockPanel Margin="0,0,0,6">
+                            <Border DockPanel.Dock="Right" Background="{StaticResource BpInkBrush}" Padding="6,2">
+                                <TextBlock Text="{Binding FanModeBadgeText}" Style="{StaticResource BpMonoText}" Foreground="#FFFFFF" FontSize="10" FontWeight="Bold" />
+                            </Border>
+                            <TextBlock Text="01.1C // FANS" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpCobaltBrush}" FontSize="11" FontWeight="Bold" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <Border BorderBrush="{StaticResource BpGridLineBrush}" BorderThickness="0,0,0,1" Margin="0,0,0,7" />
+
+                        <DockPanel Margin="0,0,0,4">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding Fan1RpmText}" Style="{StaticResource BpMonoText}" FontSize="11" FontWeight="Bold" />
+                            <TextBlock Text="Fan 1 (CPU):" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="11" />
+                        </DockPanel>
+                        <DockPanel Margin="0,0,0,4">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding Fan2RpmText}" Style="{StaticResource BpMonoText}" FontSize="11" FontWeight="Bold" />
+                            <TextBlock Text="Fan 2 (GPU):" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="11" />
+                        </DockPanel>
+                        <DockPanel Margin="0,0,0,4">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding FanDutyText}" Style="{StaticResource BpMonoText}" FontSize="10" FontWeight="Bold" TextTrimming="CharacterEllipsis" ToolTip="{Binding FanDutyText}" />
+                            <TextBlock Text="Duty:" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="11" Margin="0,0,4,0" />
+                        </DockPanel>
+                        <DockPanel Margin="0,0,0,6">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding FanPeakRpmText}" Style="{StaticResource BpMonoText}" FontSize="11" FontWeight="Bold" />
+                            <TextBlock Text="Peak RPM:" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="11" />
+                        </DockPanel>
+                    </StackPanel>
+
+                    <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource BpGridLineBrush}" BorderThickness="0,1,0,0" Padding="0,6,0,0">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,2">
+                                <Border DockPanel.Dock="Right" Padding="5,1" Margin="6,0,0,0">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="{StaticResource BpOkBgBrush}" />
+                                            <Setter Property="BorderBrush" Value="{StaticResource BpOkBrush}" />
+                                            <Setter Property="BorderThickness" Value="1" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding FanFloorElevated}" Value="True">
+                                                    <Setter Property="Background" Value="{StaticResource BpWarnBgBrush}" />
+                                                    <Setter Property="BorderBrush" Value="{StaticResource BpWarnBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="{Binding FanFloorBadgeText}" FontSize="9" FontWeight="Bold">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource BpMonoText}">
+                                                <Setter Property="Foreground" Value="{StaticResource BpOkBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding FanFloorElevated}" Value="True">
+                                                        <Setter Property="Foreground" Value="{StaticResource BpWarnBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Border>
+                                <TextBlock Text="{Binding FanEcFlagsLine2}" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="9" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding FanEcFlagsLine2}" />
+                            </DockPanel>
+                            <TextBlock Text="{Binding FanEcFlagsLine1}" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="9" TextTrimming="CharacterEllipsis" ToolTip="{Binding FanEcFlagsLine1}" />
+                        </StackPanel>
+                    </Border>
+                </DockPanel>
+            </Border>
+
+            <!-- 01.1D BATTERY & AC RAIL -->
+            <Border Grid.Column="6" Style="{StaticResource BpCardBorder}" Padding="11" VerticalAlignment="Stretch">
+                <DockPanel LastChildFill="False">
+                    <StackPanel DockPanel.Dock="Top">
+                        <DockPanel Margin="0,0,0,6">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding BatteryPctBigText}" Style="{StaticResource BpMonoText}" FontSize="18" FontWeight="Bold" />
+                            <TextBlock Text="01.1D // BATTERY" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpCobaltBrush}" FontSize="11" FontWeight="Bold" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <Border BorderBrush="{StaticResource BpGridLineBrush}" BorderThickness="0,0,0,1" Margin="0,0,0,7" />
+
+                        <DockPanel Margin="0,0,0,4">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding PowerSourceRateText}" Style="{StaticResource BpMonoText}" FontSize="11" FontWeight="Bold" />
+                            <TextBlock Text="Rail / Rate:" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="11" />
+                        </DockPanel>
+                        <DockPanel Margin="0,0,0,4">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding BatteryEnergyText}" Style="{StaticResource BpMonoText}" FontSize="10" FontWeight="Bold" TextTrimming="CharacterEllipsis" ToolTip="{Binding BatteryEnergyText}" />
+                            <TextBlock Text="Energy:" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="11" Margin="0,0,4,0" />
+                        </DockPanel>
+                        <DockPanel Margin="0,0,0,4">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding BatteryChargeModeText}" Style="{StaticResource BpMonoText}" FontSize="11" FontWeight="Bold" TextTrimming="CharacterEllipsis" ToolTip="{Binding BatteryChargeModeText}" />
+                            <TextBlock Text="Charge:" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="11" />
+                        </DockPanel>
+                        <DockPanel Margin="0,0,0,6">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding BatteryChargeFlagsText}" Style="{StaticResource BpMonoText}" FontSize="10" FontWeight="Bold" TextTrimming="CharacterEllipsis" ToolTip="{Binding BatteryChargeFlagsText}" />
+                            <TextBlock Text="EC:" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="11" />
+                        </DockPanel>
+                    </StackPanel>
+
+                    <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource BpGridLineBrush}" BorderThickness="0,1,0,0" Padding="0,6,0,0">
+                        <DockPanel>
+                            <Border DockPanel.Dock="Right" Padding="5,1">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Background" Value="{StaticResource BpOkBgBrush}" />
+                                        <Setter Property="BorderBrush" Value="{StaticResource BpOkBrush}" />
+                                        <Setter Property="BorderThickness" Value="1" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding AcDrainSeverity}" Value="Dc">
+                                                <Setter Property="Background" Value="#F1F5F9" />
+                                                <Setter Property="BorderBrush" Value="{StaticResource BpInkMutedBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding AcDrainSeverity}" Value="Warn">
+                                                <Setter Property="Background" Value="{StaticResource BpWarnBgBrush}" />
+                                                <Setter Property="BorderBrush" Value="{StaticResource BpWarnBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding AcDrainSeverity}" Value="Fault">
+                                                <Setter Property="Background" Value="{StaticResource BpFaultBgBrush}" />
+                                                <Setter Property="BorderBrush" Value="{StaticResource BpFaultBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock Text="{Binding AcDrainBadgeText}" FontSize="10" FontWeight="Bold">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource BpMonoText}">
+                                            <Setter Property="Foreground" Value="{StaticResource BpOkBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding AcDrainSeverity}" Value="Dc">
+                                                    <Setter Property="Foreground" Value="{StaticResource BpInkMutedBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding AcDrainSeverity}" Value="Warn">
+                                                    <Setter Property="Foreground" Value="{StaticResource BpWarnBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding AcDrainSeverity}" Value="Fault">
+                                                    <Setter Property="Foreground" Value="{StaticResource BpFaultBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Border>
+                            <TextBlock Text="AC Drain Guard:" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="10" VerticalAlignment="Center" />
+                        </DockPanel>
+                    </Border>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- 01.2 Live Multi-Series Trend Plotter (120 samples) -->
+        <Border Style="{StaticResource BpCardBorder}">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,8">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <CheckBox IsChecked="{Binding ShowCpuSeries, Mode=TwoWay}" Click="SeriesToggle_Click" Margin="0,0,10,0" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal">
+                                <Rectangle Width="12" Height="3" Fill="#DC2626" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                <TextBlock Text="CPU °C" Style="{StaticResource BpMonoText}" FontSize="11" FontWeight="SemiBold" />
+                            </StackPanel>
+                        </CheckBox>
+                        <CheckBox IsChecked="{Binding ShowGpuSeries, Mode=TwoWay}" Click="SeriesToggle_Click" Margin="0,0,10,0" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal">
+                                <Rectangle Width="12" Height="3" Fill="#0047AB" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                <TextBlock Text="GPU °C" Style="{StaticResource BpMonoText}" FontSize="11" FontWeight="SemiBold" />
+                            </StackPanel>
+                        </CheckBox>
+                        <CheckBox IsChecked="{Binding ShowPowerSeries, Mode=TwoWay}" Click="SeriesToggle_Click" Margin="0,0,10,0" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal">
+                                <Rectangle Width="12" Height="3" Fill="#D97706" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                <TextBlock Text="GPU W (0-140W)" Style="{StaticResource BpMonoText}" FontSize="11" FontWeight="SemiBold" />
+                            </StackPanel>
+                        </CheckBox>
+                        <CheckBox IsChecked="{Binding ShowFanSeries, Mode=TwoWay}" Click="SeriesToggle_Click" Margin="0,0,12,0" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal">
+                                <Rectangle Width="12" Height="3" Fill="#047857" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                <TextBlock Text="Fan %" Style="{StaticResource BpMonoText}" FontSize="11" FontWeight="SemiBold" />
+                            </StackPanel>
+                        </CheckBox>
+                        <Border Background="{StaticResource BpPaperBrush}" BorderBrush="{StaticResource BpGridLineBrush}" BorderThickness="1" Padding="6,2">
+                            <TextBlock Text="{Binding SampleCountText}" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="10" FontWeight="Bold" />
+                        </Border>
+                    </StackPanel>
+                    <TextBlock Text="01.2 // LIVE MULTI-SERIES TREND PLOTTER (LAST 120 SAMPLES)" Style="{StaticResource BpSectionHeader}" Foreground="{StaticResource BpCobaltBrush}" VerticalAlignment="Center" />
+                </DockPanel>
+
+                <Border BorderBrush="{StaticResource BpInkBrush}" BorderThickness="1" Background="#FAFBFD">
+                    <Canvas x:Name="TrendCanvas" Height="236" ClipToBounds="True" SizeChanged="TrendCanvas_SizeChanged" />
+                </Border>
+
+                <DockPanel Margin="0,6,0,0">
+                    <TextBlock DockPanel.Dock="Right" Text="Right axis: 0–140 W (amber) · 0–100% fan duty (emerald)" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="10" />
+                    <TextBlock Text="Left axis: 30–105 °C · Dashed red lines: active ThermalGuard CPU/GPU cutoffs" Style="{StaticResource BpMonoText}" Foreground="{StaticResource BpInkMutedBrush}" FontSize="10" />
+                </DockPanel>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

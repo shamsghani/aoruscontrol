@@ -1,12 +1,12 @@
-# Using a Local Coding Agent to Port The Board to Your Laptop
+# Using a Local Coding Agent to Port Heimdall to Your Laptop
 
-This file is a drop-in playbook for adapting The Board using your own local coding agent (**Claude Code, Antigravity, Codex, Cursor, Gemini CLI**, etc.). Copy the **Safety Contract** plus one phase prompt at a time into your agent session.
+This file is a drop-in playbook for adapting Heimdall using your own local coding agent (**Claude Code, Antigravity, Codex, Cursor, Gemini CLI**, etc.). Copy the **Safety Contract** plus one phase prompt at a time into your agent session.
 
 ---
 
 ## Non-Negotiable Safety Contract (Paste Into Your Agent's First Message)
 
-> **Rules for adapting The Board to this laptop:**
+> **Rules for adapting Heimdall to this laptop:**
 > 1. **Default endpoint is READ-ONLY support.** Keep `HardwareCompatibilityGate` locked (unverified models refused all writes) until the user explicitly opts into `P3+` write verification.
 > 2. **Never invoke any unverified WMI `Set*` / write method blindly.** Only inspect metadata and call read-only getters during discovery (`P0`/`P1`). `scripts/probe-laptop.ps1` must stay 100% read-only.
 > 3. **Require a recovery plan before any live write** (System Restore Point, `powercfg /export` backup, documented EC hard-reset power-button sequence, OEM reset path, BitLocker key handy if encrypted).
@@ -15,7 +15,7 @@ This file is a drop-in playbook for adapting The Board using your own local codi
 > 6. **Never skip per-flag watchdog kill-tests (`P3`).** Any lever that cannot be restored automatically after force-killing the parent process must stay disabled.
 > 7. **Keep the single-writer architecture intact:** all hardware writes go strictly through `AppCoordinator` → `HardwareReconciler`. Do not add hardware logic to ViewModels or XAML code-behind.
 > 8. **Never fabricate or guess thermal limits or benchmark numbers.** Label any unmeasured CPU/GPU/battery cap `PROVISIONAL`. Do not promise that the app prevents crashes or shutdowns—firmware remains the primary protection.
-> 9. **Run `dotnet build TheBoard.sln -c Release` and `TheBoard.Core.Tests.exe` after every code change**, and stop to report after each phase.
+> 9. **Run `dotnet build Heimdall.sln -c Release` and `Heimdall.Core.Tests.exe` after every code change**, and stop to report after each phase.
 > 10. **Check the full CSV for `guard_state == Cutoff` after any load test**, including gaps between phases.
 
 ---
@@ -24,7 +24,7 @@ This file is a drop-in playbook for adapting The Board using your own local codi
 
 ### Prompt P0 — Discovery (100% Read-Only)
 ```text
-I cloned The Board to adapt it to my laptop. Read README.md, docs/PORTING.md, and docs/wmi-map.md first.
+I cloned Heimdall to adapt it to my laptop. Read README.md, docs/PORTING.md, and docs/wmi-map.md first.
 Follow the Safety Contract in docs/AGENT_PORTING_PROMPT.md strictly (zero hardware writes).
 Run scripts/probe-laptop.ps1 (tell me if you need me to run it elevated in Admin PowerShell), then read the generated laptop-probe-report.md and laptop-probe-report.json.
 Summarize:
@@ -45,14 +45,14 @@ Stop and wait for my review before editing C# code.
 
 ### Prompt P2 — Adapt Core Read-Only Layer & Build (Recommended Default Endpoint)
 ```text
-Using our verified docs/wmi-map.md and the Code Touchpoints table in docs/PORTING.md, adapt TheBoard.Core for READ-ONLY support on my laptop first.
+Using our verified docs/wmi-map.md and the Code Touchpoints table in docs/PORTING.md, adapt Heimdall.Core for READ-ONLY support on my laptop first.
 - Keep HardwareCompatibilityGate locked so unverified models refuse ALL EC/GPU/power writes (do NOT add my model to VerifiedModels yet).
 - Keep AppCoordinator, HardwareReconciler, WatchdogSupervisor, and ThermalGuard intact.
 - Degrade gracefully for unsupported features (no EC WMI, non-hybrid CPU, non-NVIDIA GPU, no battery charge stop).
-- Update unit tests in tests/TheBoard.Core.Tests/CoreTests.cs to cover my RPM decoding, duty scale, and sensor-sanity rules.
+- Update unit tests in tests/Heimdall.Core.Tests/CoreTests.cs to cover my RPM decoding, duty scale, and sensor-sanity rules.
 - Keep unmeasured profile caps marked PROVISIONAL.
 - Do NOT perform any live hardware writes yet.
-Build TheBoard.sln -c Release, run TheBoard.Core.Tests.exe, report pass/fail counts and changed files, and stop.
+Build Heimdall.sln -c Release, run Heimdall.Core.Tests.exe, report pass/fail counts and changed files, and stop.
 ```
 
 ### Prompt P3 — *(Optional)* Recovery Plan, Per-Flag Idle Writes & Watchdog Kill-Tests
@@ -75,22 +75,22 @@ Ask before running any live power-plan write.
 
 ### Prompt P5 — GPU Sweep & Profile Calibration
 ```text
-Prepare a controlled GPU clock/power sweep (using boardctl --gpu-sweep or adapted equivalent) at fixed high fans with cool-down targets and a final repeat of Run 1 to check heat drift.
+Prepare a controlled GPU clock/power sweep (using heimdallctl --gpu-sweep or adapted equivalent) at fixed high fans with cool-down targets and a final repeat of Run 1 to check heat drift.
 Ask before running it. After I share the benchmark FPS and log folder, analyze watts/temps/hotspots/drift, propose evidence-backed values for ProfileModels.cs and ProfileSafetyFloor.cs (label FPS with the benchmark name, never as universal %), and keep any unmeasured CPU/battery caps marked PROVISIONAL.
 ```
 
 ### Prompt P6 — Log-Only Soak, Replay & Safe Armed Test
 ```text
-Help me run a 10–15 min log-only gaming soak (Governor OFF, CSV ON, HWiNFO64 SHM ON), then run `boardctl --analyze-session <csv> --replay-governor` and check the FULL CSV for guard_state == Cutoff.
+Help me run a 10–15 min log-only gaming soak (Governor OFF, CSV ON, HWiNFO64 SHM ON), then run `heimdallctl --analyze-session <csv> --replay-governor` and check the FULL CSV for guard_state == Cutoff.
 Confirm zero false clamps and zero false SensorFaults on real data.
 Then propose a safe lowered-threshold armed test using the non-persisted Test-Session preset on page 03 to verify real Warning -> Moderate Clamp -> Hard Clamp -> StepDown -> Ladder Release. Restore default thresholds afterwards and print persisted settings.
 ```
 
 ### Prompt P7 — Hardened Install & Daily-Use Gate
 ```text
-Build Release, run TheBoard.Core.Tests.exe, and verify static gates (0 preview leaks, default launch rejects --test-harness, 4 sibling watchdog files present).
-Then give me the elevated command to run scripts/install-theboard.ps1 and verify:
-1. C:\Program Files\TheBoard and C:\ProgramData\TheBoard\State ACLs.
+Build Release, run Heimdall.Core.Tests.exe, and verify static gates (0 preview leaks, default launch rejects --test-harness, 4 sibling watchdog files present).
+Then give me the elevated command to run scripts/install-heimdall.ps1 and verify:
+1. C:\Program Files\Heimdall and C:\ProgramData\Heimdall\State ACLs.
 2. --start-minimized hidden tray launch + second-instance wake.
 3. Optional Zero-UAC Task Scheduler registration (keep Auto-Arm OFF until I opt in).
 Report the final Port Readiness Checklist.
@@ -104,7 +104,7 @@ Report the final Port Readiness Checklist.
 - [ ] `scripts/probe-laptop.ps1` completed elevated and `docs/wmi-map.md` updated for exact model + BIOS
 - [ ] `HardwareCompatibilityGate` remains locked (`UNVERIFIED (RO)`) — all EC/GPU/power writes refused
 - [ ] RPM endianness, duty scale, tach-underflow filter, and dGPU sleep handling verified against HWiNFO64 / OEM app
-- [ ] `dotnet build -c Release` (`0` errors) and `TheBoard.Core.Tests.exe` green
+- [ ] `dotnet build -c Release` (`0` errors) and `Heimdall.Core.Tests.exe` green
 
 ### Tier B — Optional Write Support (Only After Completing Tier A + Recovery Plan)
 - [ ] Recovery plan confirmed (Restore Point, `powercfg /export`, EC hard-reset sequence, BitLocker key if encrypted)
@@ -114,4 +114,4 @@ Report the final Port Readiness Checklist.
 - [ ] `ProfileModels` & `ProfileSafetyFloor` calibrated from measured data (unmeasured caps marked `PROVISIONAL`)
 - [ ] Log-only gaming soak replayed with **zero false Clamps** and **zero false SensorFaults**
 - [ ] Lowered-threshold armed run validated real `Warning → Clamp → StepDown → Release` and left no persisted test thresholds
-- [ ] Hardened `%ProgramFiles%\TheBoard` install, ACLs, `--start-minimized`, single-instance wake, and 2-reboot recovery verified
+- [ ] Hardened `%ProgramFiles%\Heimdall` install, ACLs, `--start-minimized`, single-instance wake, and 2-reboot recovery verified

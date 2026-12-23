@@ -1,6 +1,6 @@
 # AORUS 16X ASG — WMI & Control Surface Map
 
-> **Reference Hardware Map:** This document records the empirically verified WMI & hardware control surface for the **GIGABYTE AORUS 16X ASG (BIOS `FF2`)**. The early sections retain Phase 2 discovery notes for provenance; full runtime control is implemented behind the single-writer `AppCoordinator` / `HardwareReconciler` stack and out-of-process `theboard-failsafe.exe`.
+> **Reference Hardware Map:** This document records the empirically verified WMI & hardware control surface for the **GIGABYTE AORUS 16X ASG (BIOS `FF2`)**. The early sections retain Phase 2 discovery notes for provenance; full runtime control is implemented behind the single-writer `AppCoordinator` / `HardwareReconciler` stack and out-of-process `heimdall-failsafe.exe`.
 >
 > **Adapting to a different laptop?** Do not assume any method, duty scale, or polarity below matches your model. Start with [docs/PORTING.md](PORTING.md), [docs/AGENT_PORTING_PROMPT.md](AGENT_PORTING_PROMPT.md), and `scripts/probe-laptop.ps1`.
 
@@ -22,7 +22,7 @@
 - `GB_WMIACPI_Data` — Data property class
 
 ### Empirically Confirmed `GB_WMIACPI_Get` Methods on BIOS `FF2`
-*(Verified via `boardctl --diff` capture in `gcc-diff-20261210-141214.log`)*
+*(Verified via `heimdallctl --diff` capture in `gcc-diff-20261210-141214.log`)*
 
 | Method | Return / Out Params | Confirmed Behavior / Units |
 |---|---|---|
@@ -90,7 +90,7 @@ Verified one WMI call at a time at idle on battery (`2026-12-13`, GCC closed, `C
 
 ### Stage 3b Empirical CPU Frequency Cap & Power-Plan Watchdog Verification (`logs/3b-cpu-verify.json`, `watchdog-pwr-20261213-220018.log`)
 Verified on `2026-12-13` on Battery (`AutoPowerPlan.exe` stopped) using thread-pinned PDH probes (`0xFFFF` = P-core threads `0–15`, `0xFF0000` = E-cores `16–23`):
-1. **Plan clone & activation:** Cloned `'Balanced'` (`381b4222-f694-41f0-9685-ff5bb260df2e`) to `'The Board'` (`42adf2ea-aca5-4f1e-b47c-9c75b185ea18`) and verified read-back via `powercfg /q`.
+1. **Plan clone & activation:** Cloned `'Balanced'` (`381b4222-f694-41f0-9685-ff5bb260df2e`) to `'Heimdall'` (`42adf2ea-aca5-4f1e-b47c-9c75b185ea18`) and verified read-back via `powercfg /q`.
 2. **Test A (`PROCFREQMAX=1800`, `PROCFREQMAX1=0`, DC):**
    - Pinned P-cores (`0xFFFF`): `P-peak=2203 MHz` (avg `1723`), `E-peak=1442 MHz`.
    - Pinned E-cores (`0xFF0000`): `P-peak=2141 MHz`, `E-peak=1450 MHz` (avg `1262`).
@@ -101,9 +101,9 @@ Verified on `2026-12-13` on Battery (`AutoPowerPlan.exe` stopped) using thread-p
    - Result: P-cores stayed capped below `1800 MHz` while E-cores boosted uncapped above `1800 MHz`.
 4. **Confirmed Core-Type Mapping (`i7-14650HX`):** `PROCFREQMAX` controls **E-cores** (`16–23`); `PROCFREQMAX1` controls **P-cores** (`0–15`).
 5. **Test C (Configured Defaults):** Verified AC read-back `PROCFREQMAX=2800 MHz, PROCFREQMAX1=3600 MHz` and DC read-back `PROCFREQMAX=2200 MHz, PROCFREQMAX1=2800 MHz`, then restored `'Balanced'`.
-6. **Watchdog Power-Plan Kill-Test:** Launched `boardctl --test-power-watchdog` (`PID=21696`, `TheBoard` active), force-killed `boardctl`; `theboard-failsafe` (`PID=10964`) detected `PARENT_EXITED_UNCLEAN` and verified restore back to `'Balanced'` (`381b4222-f694-41f0-9685-ff5bb260df2e`).
+6. **Watchdog Power-Plan Kill-Test:** Launched `heimdallctl --test-power-watchdog` (`PID=21696`, `Heimdall` active), force-killed `heimdallctl`; `heimdall-failsafe` (`PID=10964`) detected `PARENT_EXITED_UNCLEAN` and verified restore back to `'Balanced'` (`381b4222-f694-41f0-9685-ff5bb260df2e`).
 7. **Base Plan & Live AC/Battery/Sleep/External-Change Verification (`3b-reclone-diff.json`, `app-power-events-20261213-221703.log`):**
-   - Added configurable `BasePlanName` (default `'Gaming (3.6GHz Cap)'`), re-cloned `'The Board'` (`7d48fb93-fa12-4117-8c24-084d9867c3ce`), confirmed **`0` non-frequency differences** (`powercfg /qh`).
+   - Added configurable `BasePlanName` (default `'Gaming (3.6GHz Cap)'`), re-cloned `'Heimdall'` (`7d48fb93-fa12-4117-8c24-084d9867c3ce`), confirmed **`0` non-frequency differences** (`powercfg /qh`).
    - AC/Battery switch applied & verified in `42–395 ms` (`P-peak=3499 / E-peak=2750 MHz` AC; `P-peak=2131 / E-peak=2194 MHz` Battery).
    - Modern Standby (S0) wake re-applied in `54–65 ms` while watchdog granted wake grace (`8271 ms` OS stall); `AutoPowerPlan.exe` override triggered external-change warning + amber banner within ~`1.7 s`.
    - Added `PowerEventDebouncer` (`PowerEventDebouncer.cs`) to ignore `0xA` when AC/DC is unchanged and coalesce S0 wake bursts (`2500 ms`) into one re-apply + one clock probe.
@@ -120,8 +120,8 @@ Verified on `2026-12-13` on `NVIDIA GeForce RTX 4070 Laptop GPU` (Driver `617.14
 4. **Reset (`--reset-gpu-clocks`) + Read-Back Probe:**
    - Succeeded; unlocked `CudaLightProbe` immediately returned to normal scaling (`17` samples, **`SM = 2175..2175 MHz`**, `PeakTemp = 40°C`, `PeakPower = 16.43 W`), settling back to `525 MHz / P5 / MaxSM = 3105 MHz`.
 5. **Watchdog Kill-Test & Startup Stale-Lock Recovery:**
-   - Force-killing `boardctl --test-gpu-watchdog --max-clock 600` (`PID=20360`) triggered `theboard-failsafe` (`PID=11652`) -> `PARENT_EXITED_UNCLEAN` -> `ResetGpuClocks: Success=True Verified=True` + marker deletion.
-   - Injecting `gpu-clock-lock.marker` with dead `PID=999999` while locked `210..600 MHz` -> `boardctl --check-stale-gpu-lock` (`TryRecoverStaleLockOnStartup`) recovered and cleared the marker.
+   - Force-killing `heimdallctl --test-gpu-watchdog --max-clock 600` (`PID=20360`) triggered `heimdall-failsafe` (`PID=11652`) -> `PARENT_EXITED_UNCLEAN` -> `ResetGpuClocks: Success=True Verified=True` + marker deletion.
+   - Injecting `gpu-clock-lock.marker` with dead `PID=999999` while locked `210..600 MHz` -> `heimdallctl --check-stale-gpu-lock` (`TryRecoverStaleLockOnStartup`) recovered and cleared the marker.
 6. **Power Limit (`nvidia-smi -pl 95`):** Returned `ExitCode=0` with stdout `"Changing power management limit is not supported in current scope for GPU: 00000000:01:00.0."` — confirmed unsupported/blocked; `enforced.power.limit` fluctuates dynamically via Dynamic Boost (`112–140 W`).
 
 ---
@@ -140,7 +140,7 @@ Implemented & unit-tested (`35 passed, 0 failed`):
 ---
 
 ## 4. Phased Build Roadmap
-1. **Stage 1 (Done):** Read-only telemetry monitor (`boardctl`, WPF dashboard, tray, CSV logger, `--diff`).
+1. **Stage 1 (Done):** Read-only telemetry monitor (`heimdallctl`, WPF dashboard, tray, CSV logger, `--diff`).
 2. **Stage 2 (Done):** Temperature Governor in log-only mode + Battery Charge Limit (`SetChargePolicy`/`SetChargeStop`).
 3. **Stage 3 (Done):** Fan override + standalone watchdog (`3a`, done), Windows power plan / CPU freq caps (`3b`, done), GPU clock lock (`3c`, done), and sensor sanity/validation (`3d`, done).
 4. **Stage 4 (Next):** Tune governor thresholds with real gaming data in log-only mode, then enable active governor actions & separate fan/power profiles with safety floor.

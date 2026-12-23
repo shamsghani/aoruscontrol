@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+    <StartupObject>Heimdall.App.Program</StartupObject>
+    <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>
+    <ApplicationIcon>Assets\heimdall.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="Assets\heimdall.ico" />
+    <Resource Include="Assets\heimdall-icon.png" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Heimdall.Core\Heimdall.Core.csproj" />
+    <ProjectReference Include="..\Heimdall.Failsafe\Heimdall.Failsafe.csproj" ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
+  <Target Name="CopyFailsafeSibling" AfterTargets="Build">
+    <PropertyGroup>
+      <WatchdogOutDir>..\Heimdall.Failsafe\bin\$(Configuration)\$(TargetFramework)\</WatchdogOutDir>
+    </PropertyGroup>
+    <ItemGroup>
+      <WatchdogSiblingFiles Include="$(WatchdogOutDir)heimdall-failsafe.exe" Condition="Exists('$(WatchdogOutDir)heimdall-failsafe.exe')" />
+      <WatchdogSiblingFiles Include="$(WatchdogOutDir)heimdall-failsafe.dll" Condition="Exists('$(WatchdogOutDir)heimdall-failsafe.dll')" />
+      <WatchdogSiblingFiles Include="$(WatchdogOutDir)heimdall-failsafe.runtimeconfig.json" Condition="Exists('$(WatchdogOutDir)heimdall-failsafe.runtimeconfig.json')" />
+      <WatchdogSiblingFiles Include="$(WatchdogOutDir)heimdall-failsafe.deps.json" Condition="Exists('$(WatchdogOutDir)heimdall-failsafe.deps.json')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(WatchdogSiblingFiles)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>
