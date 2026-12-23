@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -29,9 +31,11 @@ public static class Program
         _ = SetProcessShutdownParameters(0x300, 0);
 
         bool startMinimized = args.Any(a => a.Equals("--start-minimized", StringComparison.OrdinalIgnoreCase));
+        bool noElevate = args.Any(a => a.Equals("--no-elevate", StringComparison.OrdinalIgnoreCase));
         string[] filteredArgs = args.Where(a =>
             !a.Equals("--ui-swiss", StringComparison.OrdinalIgnoreCase) &&
-            !a.Equals("--start-minimized", StringComparison.OrdinalIgnoreCase)).ToArray();
+            !a.Equals("--start-minimized", StringComparison.OrdinalIgnoreCase) &&
+            !a.Equals("--no-elevate", StringComparison.OrdinalIgnoreCase)).ToArray();
 
         if (TryHandleTestHarnessArgs(filteredArgs, out bool testHarnessEnabled, out string? testControlPath, out int rejectionExitCode))
         {
@@ -66,6 +70,12 @@ public static class Program
             }
 
             return RunCli(filteredArgs);
+        }
+
+        if (!noElevate && !IsAdministrator())
+        {
+            if (TryRelaunchElevated(startMinimized))
+                return 0;
         }
 
         var app = new App();
@@ -152,6 +162,31 @@ public static class Program
         catch { /* best-effort */ }
 
         try { Console.Error.WriteLine(reason); } catch { /* ignore */ }
+    }
+
+    private static bool TryRelaunchElevated(bool startMinimized)
+    {
+        string? exePath = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exePath))
+            return false;
+
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = exePath,
+                Arguments = startMinimized ? "--start-minimized" : string.Empty,
+                UseShellExecute = true,
+                Verb = "runas"
+            };
+            Process.Start(psi);
+            return true;
+        }
+        catch (Win32Exception)
+        {
+            // User declined UAC (1223) or elevation unavailable — fall back cleanly to Read-Only mode.
+            return false;
+        }
     }
 
     public static bool IsAdministrator()
@@ -376,6 +411,7 @@ public static class Program
         Console.WriteLine("  --cpu-cutoff <C>     CPU thermal cutoff alert in C (default 92)");
         Console.WriteLine("  --gpu-cutoff <C>     GPU thermal cutoff alert in C (default 85)");
         Console.WriteLine("  --log <path>         Append telemetry rows to a UTF-8 CSV file");
+        Console.WriteLine("  --no-elevate         Skip automatic UAC prompt and stay read-only");
         Console.WriteLine("  --no-nvml            Skip NVML GPU polling");
     }
 }
