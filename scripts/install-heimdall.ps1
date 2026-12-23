@@ -1,4 +1,4 @@
-# Requires elevated Administrator PowerShell (5.1+).
+﻿# Requires elevated Administrator PowerShell (5.1+).
 param(
     [string]$SourceDir = "",
     [switch]$MigrateSettings
@@ -50,7 +50,17 @@ if ($running.Count -gt 0) {
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($SourceDir)) {
-    $SourceDir = Join-Path $repoRoot "src\Heimdall.App\bin\Release\net8.0-windows"
+    $devAppDir = Join-Path $repoRoot "src\Heimdall.App\bin\Release\net8.0-windows"
+    $bundleAppDir = Join-Path $repoRoot "app"
+    if (Test-Path -LiteralPath $devAppDir) {
+        $SourceDir = $devAppDir
+    }
+    elseif (Test-Path -LiteralPath $bundleAppDir) {
+        $SourceDir = $bundleAppDir
+    }
+    else {
+        $SourceDir = $devAppDir
+    }
 }
 
 if (-not (Test-Path -LiteralPath $SourceDir)) {
@@ -110,6 +120,35 @@ if (Test-Path -LiteralPath $runtimesSrc) {
         Remove-Item -LiteralPath $runtimesDst -Recurse -Force
     }
     Copy-Item -LiteralPath $runtimesSrc -Destination $runtimesDst -Recurse -Force
+}
+
+# Copy heimdallctl CLI alongside the app if available in SourceDir or dev CLI output
+$cliFiles = @("heimdallctl.exe", "heimdallctl.dll", "heimdallctl.runtimeconfig.json", "heimdallctl.deps.json")
+$devCliDir = Join-Path $repoRoot "src\Heimdall.Cli\bin\Release\net8.0-windows"
+foreach ($cf in $cliFiles) {
+    $srcCli = Join-Path $SourceDir $cf
+    if (-not (Test-Path -LiteralPath $srcCli) -and (Test-Path -LiteralPath (Join-Path $devCliDir $cf))) {
+        $srcCli = Join-Path $devCliDir $cf
+    }
+    if (Test-Path -LiteralPath $srcCli) {
+        Copy-Item -LiteralPath $srcCli -Destination (Join-Path $installDir $cf) -Force
+    }
+}
+
+# Create Start Menu shortcut (pin to Start / Taskbar from here)
+$shortcutPath = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Heimdall.lnk"
+try {
+    $wsh = New-Object -ComObject WScript.Shell
+    $sc = $wsh.CreateShortcut($shortcutPath)
+    $sc.TargetPath = Join-Path $installDir "Heimdall.App.exe"
+    $sc.WorkingDirectory = $installDir
+    $sc.IconLocation = (Join-Path $installDir "Heimdall.App.exe") + ",0"
+    $sc.Description = "Heimdall — Thermal & Power Control"
+    $sc.Save()
+    Write-Host "Created Start Menu shortcut: $shortcutPath"
+}
+catch {
+    Write-Warning "Could not create Start Menu shortcut: $($_.Exception.Message)"
 }
 
 if ($MigrateSettings) {

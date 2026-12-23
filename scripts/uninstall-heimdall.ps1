@@ -56,7 +56,14 @@ else {
     Write-Host "Install directory already absent: $installDir"
 }
 
-$stateDir = Join-Path $env:ProgramData "Heimdall\State"
+$shortcutPath = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Heimdall.lnk"
+if (Test-Path -LiteralPath $shortcutPath) {
+    Remove-Item -LiteralPath $shortcutPath -Force
+    Write-Host "Removed Start Menu shortcut: $shortcutPath"
+}
+
+$stateRoot = Join-Path $env:ProgramData "Heimdall"
+$stateDir = Join-Path $stateRoot "State"
 if ($PurgeState) {
     if (Test-Path -LiteralPath $stateDir) {
         Remove-Item -LiteralPath $stateDir -Recurse -Force
@@ -64,6 +71,10 @@ if ($PurgeState) {
     }
     else {
         Write-Host "State directory already absent: $stateDir"
+    }
+    if ((Test-Path -LiteralPath $stateRoot) -and @(Get-ChildItem -LiteralPath $stateRoot -Force -ErrorAction SilentlyContinue).Count -eq 0) {
+        Remove-Item -LiteralPath $stateRoot -Force -ErrorAction SilentlyContinue
+        Write-Host "Removed empty root directory: $stateRoot"
     }
 }
 else {
