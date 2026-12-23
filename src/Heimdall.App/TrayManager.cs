@@ -32,7 +32,7 @@ public sealed class TrayManager : IDisposable
         _toggleLogItem = new WinForms.ToolStripMenuItem("Start CSV Logging");
         _toggleLogItem.Click += (_, _) => ToggleLoggingRequested?.Invoke();
 
-        var exitItem = new WinForms.ToolStripMenuItem("Exit");
+        var exitItem = new WinForms.ToolStripMenuItem("Safe Exit");
         exitItem.Click += (_, _) => ExitRequested?.Invoke();
 
         menu.Items.Add(openItem);

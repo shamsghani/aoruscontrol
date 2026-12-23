@@ -39,8 +39,8 @@
                             <TextBlock Text="Tray:" Style="{StaticResource BpMonoText}" Foreground="#94A3B8" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0" />
                             <ComboBox x:Name="TrayBehaviorCombo" Grid.Column="1" SelectedIndex="{Binding TrayBehaviorIndex, Mode=TwoWay}"
                                       FontFamily="Cascadia Mono, Consolas" FontSize="11" Padding="6,3">
-                                <ComboBoxItem Content="Minimize to Tray" />
-                                <ComboBoxItem Content="Close to Tray" />
+                                <ComboBoxItem Content="Close &amp; Min to Tray" />
+                                <ComboBoxItem Content="Close to Tray Only" />
                             </ComboBox>
                         </Grid>
                         <Grid>

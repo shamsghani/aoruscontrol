@@ -705,7 +705,7 @@ public partial class SwissBlueprintWindow : Window
 
     protected override void OnClosing(CancelEventArgs e)
     {
-        if (!_isPreviewMode && !_explicitExit && _vm.TrayBehaviorIndex == 1)
+        if (!_isPreviewMode && !_explicitExit)
         {
             e.Cancel = true;
             Hide();
