@@ -1116,7 +1116,7 @@ public sealed class AppShellRuntime : IDisposable
         ToastRaised?.Invoke(_simOverride.Enabled ? $"Sim Input: {presetName} (Alarms stay REAL)" : "Sim Input cleared (live sensors).");
     }
 
-    public bool ArmGovernor(out string? error)
+    public bool ArmGovernor(out string? error, bool isAutoArm = false)
     {
         error = null;
         if (!CanWriteHardware)
@@ -1200,7 +1200,7 @@ public sealed class AppShellRuntime : IDisposable
 
         _govAlertWarningText = null;
         SyncThermalGuardTier();
-        if (BootLoopBreakerTripped || Coordinator.Settings.Stage7.ConsecutiveUncleanAutoArmBoots > 0)
+        if (!isAutoArm && (BootLoopBreakerTripped || Coordinator.Settings.Stage7.ConsecutiveUncleanAutoArmBoots > 0))
         {
             BootLoopBreakerTripped = false;
             AppSettingsStore.SaveStage7SettingsOnly(s => s with { BootLoopBreakerTripped = false, ConsecutiveUncleanAutoArmBoots = 0 });
@@ -1273,19 +1273,23 @@ public sealed class AppShellRuntime : IDisposable
                 DeferredAutoArmStep autoStep = _autoArm.EvaluateTick(nowUtc, ec.IsAvailable, ec.CpuTempC, gpu.TempC ?? ec.GpuTempC, ec.GpuTempSleeping);
                 if (autoStep.ShouldArmNow)
                 {
-                    if (ArmGovernor(out string? autoErr))
+                    if (ArmGovernor(out string? autoErr, isAutoArm: true))
                     {
                         _autoArm.MarkArmed(nowUtc);
                         _autoArmBootCounterIncremented = true;
+                        bool tripped = false;
                         AppSettingsStore.SaveStage7SettingsOnly(s =>
                         {
                             int nextCount = s.ConsecutiveUncleanAutoArmBoots + 1;
+                            tripped = nextCount >= 2;
                             return s with
                             {
                                 ConsecutiveUncleanAutoArmBoots = nextCount,
-                                BootLoopBreakerTripped = nextCount >= 2
+                                BootLoopBreakerTripped = tripped
                             };
                         });
+                        if (tripped)
+                            BootLoopBreakerTripped = true;
                         ToastRaised?.Invoke("Governor auto-armed after valid EC sensor readiness.");
                     }
                     else
