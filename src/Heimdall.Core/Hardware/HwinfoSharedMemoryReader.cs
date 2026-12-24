@@ -17,6 +17,48 @@ public sealed record HwinfoRawReading(int ReadingType, string Label, string Unit
 public sealed class HwinfoSharedMemoryReader : IDisposable
 {
     public const string MapName = @"Global\HWiNFO_SENS_SM2";
+    public const uint LiveSignature = 0x53695748; // "HWiS"
+    public const uint DeadSignature = 0x44454144; // "DEAD"
+    public const long MaxPollAgeSeconds = 15;
+
+    public static bool ValidateHeader(
+        uint signature,
+        uint version,
+        uint sizeOfReadingElement,
+        uint numReadingElements,
+        long pollTimeUnixSec,
+        long nowUnixSec,
+        out string? error)
+    {
+        if (signature == DeadSignature)
+        {
+            error = "HWiNFO shared memory stopped/expired (signature DEAD — re-enable Shared Memory in HWiNFO64)";
+            return false;
+        }
+        if (signature != LiveSignature)
+        {
+            error = $"Invalid HWiNFO shared memory signature (0x{signature:X8})";
+            return false;
+        }
+        if (version == 0 || sizeOfReadingElement < 316 || numReadingElements > 8192)
+        {
+            error = "Invalid HWiNFO shared memory header";
+            return false;
+        }
+        if (pollTimeUnixSec <= 0)
+        {
+            error = "Invalid HWiNFO poll timestamp";
+            return false;
+        }
+        long ageSec = nowUnixSec - pollTimeUnixSec;
+        if (ageSec > MaxPollAgeSeconds)
+        {
+            error = $"HWiNFO shared memory stale (last update {ageSec}s ago)";
+            return false;
+        }
+        error = null;
+        return true;
+    }
 
     [StructLayout(LayoutKind.Sequential, Pack = 1)]
     private struct Header
@@ -83,10 +125,18 @@ public sealed class HwinfoSharedMemoryReader : IDisposable
             }
 
             _accessor.Read(0, out Header hdr);
-            if (hdr.Version == 0 || hdr.SizeOfReadingElement < 316 || hdr.NumReadingElements > 8192)
+            if (!ValidateHeader(
+                    hdr.Signature,
+                    hdr.Version,
+                    hdr.SizeOfReadingElement,
+                    hdr.NumReadingElements,
+                    hdr.PollTime,
+                    DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                    out string? hdrErr))
             {
                 CloseMapping();
-                error = "Invalid HWiNFO shared memory header";
+                _lastError = hdrErr;
+                error = hdrErr;
                 return null;
             }
 

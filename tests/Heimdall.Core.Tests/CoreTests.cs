@@ -162,6 +162,7 @@ internal static class Program
         Run("SetupPresetCatalog_FindMatchingSetupId_DetectsExactMatchAndClearsOnDrift", SetupPresetCatalog_FindMatchingSetupId_DetectsExactMatchAndClearsOnDrift);
         Run("AppCoordinator_ApplySetupBundle_AppliesAtomicallyAndRespectsSafetyFloor", AppCoordinator_ApplySetupBundle_AppliesAtomicallyAndRespectsSafetyFloor);
         Run("AppCoordinator_ApplySetupBundle_BlockedWhenHardwareUnverified", AppCoordinator_ApplySetupBundle_BlockedWhenHardwareUnverified);
+        Run("HwinfoSharedMemoryReader_RejectsDeadSignatureAndStalePollTime", HwinfoSharedMemoryReader_RejectsDeadSignatureAndStalePollTime);
 
         Console.WriteLine();
         Console.WriteLine($"Tests complete: {_passed} passed, {_failed} failed.");
@@ -6301,5 +6302,38 @@ internal static class Program
         {
             try { Directory.Delete(tmp, true); } catch { /* ignore */ }
         }
+    }
+
+    private static void HwinfoSharedMemoryReader_RejectsDeadSignatureAndStalePollTime()
+    {
+        const long now = 1_798_141_772;
+        AssertTrue(HwinfoSharedMemoryReader.ValidateHeader(
+            HwinfoSharedMemoryReader.LiveSignature, 2, 316, 100, now - 2, now, out string? okErr),
+            $"Expected fresh HWiS header to pass, got: {okErr}");
+        AssertTrue(HwinfoSharedMemoryReader.ValidateHeader(
+            HwinfoSharedMemoryReader.LiveSignature, 2, 316, 100, now - 15, now, out _),
+            "Expected 15s boundary age to pass");
+
+        AssertTrue(!HwinfoSharedMemoryReader.ValidateHeader(
+            HwinfoSharedMemoryReader.DeadSignature, 2, 316, 100, now, now, out string? deadErr),
+            "Expected DEAD signature to be rejected");
+        AssertTrue(deadErr != null && deadErr.Contains("DEAD", StringComparison.OrdinalIgnoreCase),
+            $"Expected DEAD reason, got: {deadErr}");
+
+        AssertTrue(!HwinfoSharedMemoryReader.ValidateHeader(
+            0x12345678, 2, 316, 100, now, now, out _),
+            "Expected unknown signature to be rejected");
+
+        AssertTrue(!HwinfoSharedMemoryReader.ValidateHeader(
+            HwinfoSharedMemoryReader.LiveSignature, 2, 316, 100, now - 16, now, out string? staleErr16),
+            "Expected 16s stale PollTime to be rejected");
+        AssertTrue(staleErr16 != null && staleErr16.Contains("stale", StringComparison.OrdinalIgnoreCase),
+            $"Expected stale reason, got: {staleErr16}");
+
+        AssertTrue(!HwinfoSharedMemoryReader.ValidateHeader(
+            HwinfoSharedMemoryReader.LiveSignature, 2, 316, 100, now - 20027, now, out string? staleErrOld),
+            "Expected 20027s stale PollTime to be rejected");
+        AssertTrue(staleErrOld != null && staleErrOld.Contains("20027s", StringComparison.OrdinalIgnoreCase),
+            $"Expected age in stale reason, got: {staleErrOld}");
     }
 }
